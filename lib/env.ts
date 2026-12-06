@@ -5,6 +5,19 @@ export type SupabaseEnv = {
   publishableKey: string;
 };
 
+export type UpstashEnv = {
+  url: string;
+  token: string;
+};
+
+// Optional. When unset, rate limits fall back to in-memory (single instance only).
+export function getUpstashEnv(): UpstashEnv | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return null;
+  return { url, token };
+}
+
 export function hasSupabaseEnv(): boolean {
   return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY);
 }

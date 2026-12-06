@@ -7,7 +7,7 @@ import { requireEditor } from "@/lib/data/members";
 const FULL_PAGE = { limit: 1000, offset: 0 };
 
 export const POST = withRoute(async (request, context) => {
-  enforceRateLimit(`pair:${clientAddress(request)}`, 60, 15 * 60 * 1000);
+  await enforceRateLimit(`pair:${clientAddress(request)}`, 60, 15 * 60 * 1000);
   const [screenId, editor, body] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),
@@ -21,7 +21,7 @@ export const POST = withRoute(async (request, context) => {
 });
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`pair:${clientAddress(request)}`, 60, 15 * 60 * 1000);
+  await enforceRateLimit(`pair:${clientAddress(request)}`, 60, 15 * 60 * 1000);
   const screenId = await requireRouteId(context.params);
   const { supabase, userId, membership } = await requireEditor();
   await unpairScreen(supabase, membership.organizationId, userId, screenId);

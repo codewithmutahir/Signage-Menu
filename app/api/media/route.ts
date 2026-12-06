@@ -18,7 +18,7 @@ export const GET = withRoute(async () => {
 });
 
 export const POST = withRoute(async (request) => {
-  enforceRateLimit(`media:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`media:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const { supabase, userId, membership } = await requireEditor();
   const form = await request.formData();
   const file = form.get("file");
@@ -27,7 +27,7 @@ export const POST = withRoute(async (request) => {
 });
 
 export const DELETE = withRoute(async (request) => {
-  enforceRateLimit(`media:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`media:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const { supabase, userId, membership } = await requireEditor();
   const ids = requireMediaIds(new URL(request.url));
   if (ids.length === 1) {

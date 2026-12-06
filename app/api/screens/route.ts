@@ -13,7 +13,7 @@ export const GET = withRoute(async (request) => {
 });
 
 export const POST = withRoute(async (request) => {
-  enforceRateLimit(`screens:${clientAddress(request)}`, 300, 10 * 60 * 1000);
+  await enforceRateLimit(`screens:${clientAddress(request)}`, 300, 10 * 60 * 1000);
   const { supabase, userId, membership } = await requireEditor();
   await createScreen(supabase, membership.organizationId, userId);
   const page = await listScreens(supabase, FULL_PAGE);

@@ -17,7 +17,7 @@ import { requireEditor } from "@/lib/data/members";
 const FULL_PAGE = { limit: 1000, offset: 0 };
 
 export const PATCH = withRoute(async (request, context) => {
-  enforceRateLimit(`screens:${clientAddress(request)}`, 300, 10 * 60 * 1000);
+  await enforceRateLimit(`screens:${clientAddress(request)}`, 300, 10 * 60 * 1000);
   const [screenId, editor, body] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),
@@ -55,7 +55,7 @@ export const PATCH = withRoute(async (request, context) => {
 });
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`screens:${clientAddress(request)}`, 300, 10 * 60 * 1000);
+  await enforceRateLimit(`screens:${clientAddress(request)}`, 300, 10 * 60 * 1000);
   const screenId = await requireRouteId(context.params);
   const { supabase, userId, membership } = await requireEditor();
   await deleteScreen(supabase, membership.organizationId, userId, screenId);

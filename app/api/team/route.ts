@@ -15,7 +15,7 @@ export const GET = withRoute(async () => {
 });
 
 export const POST = withRoute(async (request) => {
-  enforceRateLimit(`team:${clientAddress(request)}`, 30, 10 * 60 * 1000);
+  await enforceRateLimit(`team:${clientAddress(request)}`, 30, 10 * 60 * 1000);
   const { supabase, userId, membership } = await requireOwner();
   const body = await readJsonObject(request);
   assertAllowedKeys(body, ["email", "role", "locationScope"]);
@@ -32,7 +32,7 @@ export const POST = withRoute(async (request) => {
 });
 
 export const PATCH = withRoute(async (request) => {
-  enforceRateLimit(`team:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`team:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const { supabase, userId, membership } = await requireOwner();
   const body = await readJsonObject(request);
   assertAllowedKeys(body, ["userId", "role", "locationScope"]);
@@ -52,7 +52,7 @@ export const PATCH = withRoute(async (request) => {
 });
 
 export const DELETE = withRoute(async (request) => {
-  enforceRateLimit(`team:${clientAddress(request)}`, 30, 10 * 60 * 1000);
+  await enforceRateLimit(`team:${clientAddress(request)}`, 30, 10 * 60 * 1000);
   const { supabase, userId, membership } = await requireOwner();
   const url = new URL(request.url);
   const targetUserId = url.searchParams.get("userId") ?? "";

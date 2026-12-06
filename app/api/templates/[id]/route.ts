@@ -6,7 +6,7 @@ import { requireEditor } from "@/lib/data/members";
 const FULL_PAGE = { limit: 1000, offset: 0 };
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`templates:${clientAddress(request)}`, 60, 15 * 60 * 1000);
+  await enforceRateLimit(`templates:${clientAddress(request)}`, 60, 15 * 60 * 1000);
   const templateId = await requireRouteId(context.params);
   const { supabase, membership } = await requireEditor();
   await deleteTemplate(supabase, membership.organizationId, templateId);

@@ -4,7 +4,7 @@ import { saveOrgSettings } from "@/lib/data/activity-dashboard.server";
 import { requireEditor } from "@/lib/data/members";
 
 export const PATCH = withRoute(async (request) => {
-  enforceRateLimit(`activity-settings:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`activity-settings:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const { supabase, membership } = await requireEditor();
   const body = await readJsonObject(request);
   assertAllowedKeys(body, ["offline", "empty", "sold"]);

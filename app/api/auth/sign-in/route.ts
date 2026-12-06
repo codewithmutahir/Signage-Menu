@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 const FIFTEEN_MINUTES = 15 * 60 * 1000;
 
 export const POST = withRoute(async (request) => {
-  enforceRateLimit(`sign-in:${clientAddress(request)}`, 20, FIFTEEN_MINUTES);
+  await enforceRateLimit(`sign-in:${clientAddress(request)}`, 20, FIFTEEN_MINUTES);
   const body = await readJsonObject(request);
   assertAllowedKeys(body, ["email", "password"]);
   const supabase = await createClient();

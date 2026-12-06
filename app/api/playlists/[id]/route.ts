@@ -11,7 +11,7 @@ function parseTransition(value: unknown): PlaylistTransition {
 }
 
 export const PATCH = withRoute(async (request, context) => {
-  enforceRateLimit(`playlists:${clientAddress(request)}`, 120, 10 * 60 * 1000);
+  await enforceRateLimit(`playlists:${clientAddress(request)}`, 120, 10 * 60 * 1000);
   const [playlistId, editor, body] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),
@@ -47,7 +47,7 @@ export const PATCH = withRoute(async (request, context) => {
 });
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`playlists:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`playlists:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const playlistId = await requireRouteId(context.params);
   const { supabase, userId, membership } = await requireEditor();
   return apiOk(await deletePlaylist(supabase, membership.organizationId, userId, playlistId));

@@ -11,7 +11,7 @@ export const GET = withRoute(async (request) => {
 });
 
 export const POST = withRoute(async (request) => {
-  enforceRateLimit(`items:${clientAddress(request)}`, 300, 10 * 60 * 1000);
+  await enforceRateLimit(`items:${clientAddress(request)}`, 300, 10 * 60 * 1000);
   const { supabase, membership } = await requireEditor();
   await createItem(supabase, membership.organizationId);
   return apiOk(await listItems(supabase, FULL_PAGE), 201);

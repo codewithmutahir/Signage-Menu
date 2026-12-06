@@ -7,7 +7,7 @@ import { requireEditor } from "@/lib/data/members";
 const FULL_PAGE = { limit: 1000, offset: 0 };
 
 export const PATCH = withRoute(async (request, context) => {
-  enforceRateLimit(`items:${clientAddress(request)}`, 300, 10 * 60 * 1000);
+  await enforceRateLimit(`items:${clientAddress(request)}`, 300, 10 * 60 * 1000);
   const [itemId, editor, body] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),
@@ -31,7 +31,7 @@ export const PATCH = withRoute(async (request, context) => {
 });
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`items:${clientAddress(request)}`, 300, 10 * 60 * 1000);
+  await enforceRateLimit(`items:${clientAddress(request)}`, 300, 10 * 60 * 1000);
   const itemId = await requireRouteId(context.params);
   const { supabase, membership } = await requireEditor();
   await deleteItem(supabase, membership.organizationId, itemId);

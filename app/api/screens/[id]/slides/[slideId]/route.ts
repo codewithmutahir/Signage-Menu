@@ -17,7 +17,7 @@ async function requireSlideParams(params: Promise<Record<string, string | string
 }
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`slides:${clientAddress(request)}`, 40, TEN_MINUTES);
+  await enforceRateLimit(`slides:${clientAddress(request)}`, 40, TEN_MINUTES);
   const [{ screenId, slideId }, editor] = await awaitInOrder([
     requireSlideParams(context.params),
     requireEditor(),

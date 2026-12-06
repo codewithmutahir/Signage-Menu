@@ -27,7 +27,7 @@ export async function submitAccount(_previous: AccountFormState, formData: FormD
     const headerList = await headers();
     const address = clientAddressFrom((name) => headerList.get(name));
     const isSignUp = formData.get("mode") === "up";
-    enforceRateLimit(`${isSignUp ? "sign-up" : "sign-in"}:${address}`, isSignUp ? 10 : 20, FIFTEEN_MINUTES);
+    await enforceRateLimit(`${isSignUp ? "sign-up" : "sign-in"}:${address}`, isSignUp ? 10 : 20, FIFTEEN_MINUTES);
     const email = requireEmail(formData.get("email"));
     const password = requirePassword(formData.get("password"));
     const supabase = await createClient();

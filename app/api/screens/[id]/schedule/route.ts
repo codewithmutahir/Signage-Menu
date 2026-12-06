@@ -13,7 +13,7 @@ export const GET = withRoute(async (_request, context) => {
 });
 
 export const PATCH = withRoute(async (request, context) => {
-  enforceRateLimit(`schedule:${clientAddress(request)}`, 120, 10 * 60 * 1000);
+  await enforceRateLimit(`schedule:${clientAddress(request)}`, 120, 10 * 60 * 1000);
   const [screenId, editor, body] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),

@@ -1,3 +1,7 @@
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
+
+import { getUpstashEnv } from "@/lib/env";
 import { DataError } from "@/lib/data/errors";
 
 export type PageQuery = {
@@ -79,6 +83,12 @@ export function clientAddress(request: Request): string {
 }
 
 export function clientAddressFrom(getHeader: (name: string) => string | null): string {
+  // Vercel sets this at the edge and overwrites any client value, so it is trusted there.
+  const vercelForwarded = getHeader("x-vercel-forwarded-for");
+  if (vercelForwarded) {
+    const first = vercelForwarded.split(",")[0]?.trim();
+    if (first) return first.slice(0, 80);
+  }
   const forwarded = getHeader("x-forwarded-for");
   if (forwarded) {
     const first = forwarded.split(",")[0]?.trim();
@@ -136,9 +146,59 @@ export function consumeRateLimit(
   return { allowed: true };
 }
 
-export function enforceRateLimit(key: string, limit: number, windowMs: number, now = Date.now()): void {
-  const result = consumeRateLimit(buckets, key, limit, windowMs, now);
-  if (!result.allowed) throw new RateLimitError(result.retryAfterSeconds);
+// Shared across instances when Upstash is configured. Falls back to in-memory buckets otherwise.
+let redisClient: Redis | null | undefined;
+const upstashLimiters = new Map<string, Ratelimit>();
+
+function getRedis(): Redis | null {
+  if (redisClient !== undefined) return redisClient;
+  const env = getUpstashEnv();
+  if (!env) {
+    if (process.env.NODE_ENV === "production") {
+      console.error("Upstash is not configured; rate limits are per instance only.");
+    }
+    redisClient = null;
+    return null;
+  }
+  redisClient = new Redis({ url: env.url, token: env.token });
+  return redisClient;
+}
+
+function getUpstashLimiter(redis: Redis, limit: number, windowMs: number): Ratelimit {
+  const id = `${limit}:${windowMs}`;
+  const existing = upstashLimiters.get(id);
+  if (existing) return existing;
+  const seconds = Math.max(1, Math.ceil(windowMs / 1000));
+  const limiter = new Ratelimit({
+    redis,
+    limiter: Ratelimit.fixedWindow(limit, `${seconds} s`),
+    prefix: "menuloop:rl",
+  });
+  upstashLimiters.set(id, limiter);
+  return limiter;
+}
+
+/**
+ * Key format is "route:identifier" (e.g. "sign-in:1.2.3.4"). Only the route part is logged.
+ * If Upstash errors, the request is allowed (fail-open) so players and staff are never blocked by Redis.
+ */
+export async function enforceRateLimit(key: string, limit: number, windowMs: number, now = Date.now()): Promise<void> {
+  const redis = getRedis();
+  if (!redis) {
+    const result = consumeRateLimit(buckets, key, limit, windowMs, now);
+    if (!result.allowed) throw new RateLimitError(result.retryAfterSeconds);
+    return;
+  }
+  try {
+    const result = await getUpstashLimiter(redis, limit, windowMs).limit(key);
+    if (!result.success) {
+      throw new RateLimitError(Math.max(1, Math.ceil((result.reset - Date.now()) / 1000)));
+    }
+  } catch (error) {
+    if (error instanceof RateLimitError) throw error;
+    const route = key.split(":")[0] ?? "unknown";
+    console.error(`Rate limit check failed open (${route}):`, error instanceof Error ? error.name : "unknown");
+  }
 }
 
 export class RateLimitError extends Error {

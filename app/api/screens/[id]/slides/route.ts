@@ -12,7 +12,7 @@ import { requireEditor } from "@/lib/data/members";
 const TEN_MINUTES = 10 * 60 * 1000;
 
 export const POST = withRoute(async (request, context) => {
-  enforceRateLimit(`slides:${clientAddress(request)}`, 40, TEN_MINUTES);
+  await enforceRateLimit(`slides:${clientAddress(request)}`, 40, TEN_MINUTES);
   const [screenId, editor, form] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),

@@ -4,7 +4,7 @@ import { deleteLocation, renameLocation } from "@/lib/data/locations.server";
 import { requireEditor } from "@/lib/data/members";
 
 export const PATCH = withRoute(async (request, context) => {
-  enforceRateLimit(`locations:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`locations:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const [locationId, editor, body] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),
@@ -17,7 +17,7 @@ export const PATCH = withRoute(async (request, context) => {
 });
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`locations:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`locations:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const locationId = await requireRouteId(context.params);
   const { supabase, userId, membership } = await requireEditor();
   return apiOk(await deleteLocation(supabase, membership.organizationId, userId, locationId));

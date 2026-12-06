@@ -11,7 +11,7 @@ export const GET = withRoute(async (request) => {
 });
 
 export const POST = withRoute(async (request) => {
-  enforceRateLimit(`templates:${clientAddress(request)}`, 60, 15 * 60 * 1000);
+  await enforceRateLimit(`templates:${clientAddress(request)}`, 60, 15 * 60 * 1000);
   const { supabase, userId, membership } = await requireEditor();
   const body = await readJsonObject(request);
   assertAllowedKeys(body, ["name", "zones"]);

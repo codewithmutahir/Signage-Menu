@@ -10,7 +10,7 @@ const FULL_PAGE = { limit: 1000, offset: 0 };
 const TEN_MINUTES = 10 * 60 * 1000;
 
 export const POST = withRoute(async (request, context) => {
-  enforceRateLimit(`item-image:${clientAddress(request)}`, 40, TEN_MINUTES);
+  await enforceRateLimit(`item-image:${clientAddress(request)}`, 40, TEN_MINUTES);
   const [itemId, editor, form] = await awaitInOrder([
     requireRouteId(context.params),
     requireEditor(),
@@ -26,7 +26,7 @@ export const POST = withRoute(async (request, context) => {
 });
 
 export const DELETE = withRoute(async (request, context) => {
-  enforceRateLimit(`item-image:${clientAddress(request)}`, 40, TEN_MINUTES);
+  await enforceRateLimit(`item-image:${clientAddress(request)}`, 40, TEN_MINUTES);
   const itemId = await requireRouteId(context.params);
   const { supabase, userId, membership } = await requireEditor();
   await removeItemPhoto(supabase, membership.organizationId, userId, itemId);

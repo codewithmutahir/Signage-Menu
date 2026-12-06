@@ -8,7 +8,7 @@ export const GET = withRoute(async () => {
 });
 
 export const POST = withRoute(async (request) => {
-  enforceRateLimit(`playlists:${clientAddress(request)}`, 60, 10 * 60 * 1000);
+  await enforceRateLimit(`playlists:${clientAddress(request)}`, 60, 10 * 60 * 1000);
   const { supabase, userId, membership } = await requireEditor();
   return apiOk(await createPlaylist(supabase, membership.organizationId, userId), 201);
 });
