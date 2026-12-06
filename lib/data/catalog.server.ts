@@ -237,15 +237,22 @@ export async function getItemPage(
   organizationId: string,
   page: ItemPageQuery,
 ): Promise<ItemPagePayload> {
-  const { data, error } = await supabase.rpc("items_page", {
-    p_org_id: organizationId,
-    p_limit: page.limit + 1,
-    p_query: escapeLikePattern(page.query),
-    p_after_category: page.cursor?.category ?? null,
-    p_after_name: page.cursor?.name ?? null,
-    p_after_id: page.cursor?.id ?? null,
-  });
+  const likeQuery = escapeLikePattern(page.query);
+  const [pageResponse, countResponse] = await Promise.all([
+    supabase.rpc("items_page", {
+      p_org_id: organizationId,
+      p_limit: page.limit + 1,
+      p_query: likeQuery,
+      p_after_category: page.cursor?.category ?? null,
+      p_after_name: page.cursor?.name ?? null,
+      p_after_id: page.cursor?.id ?? null,
+    }),
+    supabase.rpc("items_count", { p_org_id: organizationId, p_query: likeQuery }),
+  ]);
+  const { data, error } = pageResponse;
   throwDatabaseError(error, "Could not load menu items.");
+  throwDatabaseError(countResponse.error, "Could not load menu items.");
+  const total = Number(countResponse.data) || 0;
 
   const rows = Array.isArray(data) ? data : [];
   const hasMore = rows.length > page.limit;
@@ -271,6 +278,7 @@ export async function getItemPage(
       return image ? { ...item, image } : item;
     }),
     nextCursor,
+    total,
   };
 }
 
@@ -409,6 +417,11 @@ function parseCurrentItem(value: unknown): { name: string; available: boolean } 
   if (typeof row.name !== "string") return null;
   return { name: row.name, available: Boolean(row.available) };
 }
+
+// Templates are few per org, so one page of 50 covers the picker; the API caps requests at 100.
+export const TEMPLATE_PAGE_DEFAULT_LIMIT = 50;
+export const TEMPLATE_PAGE_MAX_LIMIT = 100;
+export const FIRST_TEMPLATE_PAGE: PageQuery = { limit: TEMPLATE_PAGE_DEFAULT_LIMIT, offset: 0 };
 
 export async function listTemplates(supabase: SupabaseClient, query: PageQuery): Promise<PageResult<TemplateRecord>> {
   const { data, error, count } = await supabase

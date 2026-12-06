@@ -1,0 +1,35 @@
+# Local Supabase stack for MenuLoop development only. Never point the app at a production project with this file.
+# Start: supabase start   Reset DB + seed data: supabase db reset   Then: npm run seed:images
+
+project_id = "menuloop"
+
+# Ports avoid Windows reserved range 54229-54828 (Hyper-V/WSL) that breaks binding on 54320-54329.
+[api]
+enabled = true
+port = 44321
+
+[db]
+port = 44322
+shadow_port = 44320
+major_version = 17
+
+[db.pooler]
+port = 44329
+
+[db.seed]
+# Runs after all migrations on `supabase db reset`.
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[studio]
+enabled = true
+port = 44323
+
+[local_smtp]
+port = 44324
+
+[analytics]
+port = 44327
+
+[storage]
+enabled = true

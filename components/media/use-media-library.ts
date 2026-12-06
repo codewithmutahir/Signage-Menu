@@ -20,6 +20,8 @@ export type MediaLibrary = {
   /** Set when the first page or the next page failed. Shown with Retry. */
   error: string | null;
   hasMore: boolean;
+  /** Images matching the current search, across all pages. */
+  total: number;
   ensureLoaded: () => void;
   setQuery: (text: string) => void;
   loadMore: () => void;
@@ -46,6 +48,7 @@ function messageFor(error: unknown): string {
 export function useMediaLibrary(): MediaLibrary {
   const [items, setItems] = useState<MediaAssetRecord[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [total, setTotal] = useState(0);
   const [storage, setStorage] = useState<MediaStorageUsage | null>(null);
   const [query, setQueryDraft] = useState("");
   const [status, setStatus] = useState<LoadStatus>("idle");
@@ -80,6 +83,7 @@ export function useMediaLibrary(): MediaLibrary {
         cursorRef.current = page.nextCursor;
         setItems(page.items);
         setNextCursor(page.nextCursor);
+        setTotal(page.total);
         setStorage(page.storage);
         updateStatus("ready");
       } catch (caught) {
@@ -151,10 +155,13 @@ export function useMediaLibrary(): MediaLibrary {
     // While a search is active the new image may not match it, so leave the list alone.
     if (queryRef.current !== "") return;
     setItems((current) => (current.some((item) => item.id === asset.id) ? current : [asset, ...current]));
+    setTotal((current) => current + 1);
   }, []);
 
   const removeIds = useCallback((ids: string[]) => {
     const removed = new Set(ids);
+    // Deletes only come from loaded rows, so each id lowers the count by one.
+    setTotal((current) => Math.max(0, current - removed.size));
     setItems((current) => current.filter((asset) => !removed.has(asset.id)));
   }, []);
 
@@ -167,6 +174,7 @@ export function useMediaLibrary(): MediaLibrary {
     loadingMoreRef.current = false;
     setItems([]);
     setNextCursor(null);
+    setTotal(0);
     setStorage(null);
     setQueryDraft("");
     setIsLoadingMore(false);
@@ -190,6 +198,7 @@ export function useMediaLibrary(): MediaLibrary {
       isLoadingMore,
       error,
       hasMore: nextCursor !== null,
+      total,
       ensureLoaded,
       setQuery,
       loadMore: () => void loadMore(),
@@ -207,6 +216,7 @@ export function useMediaLibrary(): MediaLibrary {
       isLoadingMore,
       error,
       nextCursor,
+      total,
       ensureLoaded,
       setQuery,
       loadMore,

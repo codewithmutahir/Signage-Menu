@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { MenuBoard } from "@/components/board/menu-board";
 import { ActionButton } from "@/components/ui/action-button";
+import { useHasBeenInView } from "@/components/ui/use-has-been-in-view";
 import { zonesForScreen } from "@/lib/menu/design";
 import { formatTimeAgo, ONLINE_WINDOW_MS } from "@/lib/menu/format";
 import type { MenuItem, ScreenRecord, Zone } from "@/lib/menu/types";
@@ -21,6 +22,13 @@ type ScreensViewProps = {
   onInvalid: (message: string) => void;
 };
 
+type RowProps = Pick<ScreensViewProps, "canEdit" | "items" | "onRename" | "onDesign" | "onPair" | "onUnpair" | "onDelete" | "onInvalid"> & {
+  screen: ScreenRecord;
+};
+
+// Thumbnails are only previews; a full 5000-item menu per screen freezes the page.
+const THUMB_ITEM_LIMIT = 40;
+
 function layoutSummary(zones: Zone[]): string {
   if (zones.length === 0) return "Empty layout";
   const types = new Set(zones.map((zone) => zone.t));
@@ -36,6 +44,27 @@ function layoutSummary(zones: Zone[]): string {
 }
 
 export function ScreensView(props: ScreensViewProps) {
+  // Photos are the expensive part: each one is a network fetch and decode. Thumbnails show text only.
+  const thumbItems = useMemo(
+    () => props.items.slice(0, THUMB_ITEM_LIMIT).map((item) => (item.image ? { ...item, image: null } : item)),
+    [props.items],
+  );
+  // Parent passes new callbacks on every render; forward through a ref so rows keep stable props and memo works.
+  const latest = useRef(props);
+  useLayoutEffect(() => {
+    latest.current = props;
+  });
+  const handlers = useMemo(
+    () => ({
+      onRename: (id: string, name: string) => latest.current.onRename(id, name),
+      onDesign: (screen: ScreenRecord) => latest.current.onDesign(screen),
+      onPair: (id: string, code: string) => latest.current.onPair(id, code),
+      onUnpair: (id: string) => latest.current.onUnpair(id),
+      onDelete: (id: string) => latest.current.onDelete(id),
+      onInvalid: (message: string) => latest.current.onInvalid(message),
+    }),
+    [],
+  );
   const host = useSyncExternalStore(
     () => () => undefined,
     () => window.location.host,
@@ -59,13 +88,15 @@ export function ScreensView(props: ScreensViewProps) {
       {props.screens.length === 0 ? (
         <p className="mut empty">No screens yet. Click Add screen to create your first one.</p>
       ) : (
-        props.screens.map((screen) => <ScreenRow key={screen.id} screen={screen} {...props} />)
+        props.screens.map((screen) => (
+          <ScreenRow key={screen.id} screen={screen} items={thumbItems} canEdit={props.canEdit} {...handlers} />
+        ))
       )}
     </>
   );
 }
 
-function ScreenRow({
+const ScreenRow = memo(function ScreenRow({
   screen,
   items,
   canEdit,
@@ -75,19 +106,23 @@ function ScreenRow({
   onUnpair,
   onDelete,
   onInvalid,
-}: ScreensViewProps & { screen: ScreenRecord }) {
+}: RowProps) {
   const [code, setCode] = useState("");
   const seenAt = screen.lastSeen ? new Date(screen.lastSeen).getTime() : Number.NaN;
   const elapsedMs = Date.now() - seenAt;
   const isOnline = Number.isFinite(seenAt) && elapsedMs < ONLINE_WINDOW_MS;
-  const zones = zonesForScreen(screen.zones);
+  const zones = useMemo(() => zonesForScreen(screen.zones), [screen.zones]);
   const isPortrait = screen.orientation === "portrait";
   const isPaired = Boolean(screen.lastSeen);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const showPreview = useHasBeenInView(previewRef);
 
   return (
     <div className="row screen-row">
-      <div className={isPortrait ? "stage th p" : "stage th"} aria-hidden>
-        <MenuBoard className="screen-thumb" orientation={screen.orientation} zones={zones} items={items} />
+      <div ref={previewRef} className={isPortrait ? "stage th p" : "stage th"} aria-hidden>
+        {showPreview ? (
+          <MenuBoard className="screen-thumb" orientation={screen.orientation} zones={zones} items={items} isPreview />
+        ) : null}
       </div>
       <div>
         <input
@@ -162,4 +197,4 @@ function ScreenRow({
       </div>
     </div>
   );
-}
+});

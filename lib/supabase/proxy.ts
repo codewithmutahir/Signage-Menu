@@ -8,7 +8,8 @@ export async function updateSession(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
   // The player is anonymous. Refreshing a user session here would add a network hop to every TV poll.
-  if (pathname.startsWith("/player") || pathname.startsWith("/api/player")) {
+  // /api/v1/player is the same route as /api/player (rewritten in next.config.ts), so both prefixes are skipped.
+  if (pathname.startsWith("/player") || pathname.startsWith("/api/player") || pathname.startsWith("/api/v1/player")) {
     return NextResponse.next({ request });
   }
 

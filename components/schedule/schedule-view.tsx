@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useHasBeenInView } from "@/components/ui/use-has-been-in-view";
 import { createRequestScope } from "@/lib/async/concurrency";
 import { normalizeScheduleTime, nowPlayingName, type ScheduleRule } from "@/lib/menu/schedule";
 import type { PlaylistRecord, ScheduleRuleRecord, ScreenRecord } from "@/lib/menu/types";
@@ -48,6 +49,18 @@ export function ScheduleView({
   onDefaultPlaylist,
   onRules,
 }: ScheduleViewProps) {
+  // Parent passes new callbacks each render; forward through a ref so cards keep stable props and memo works.
+  const latest = useRef({ onDefaultPlaylist, onRules });
+  useLayoutEffect(() => {
+    latest.current = { onDefaultPlaylist, onRules };
+  });
+  const handlers = useMemo(
+    () => ({
+      onDefaultPlaylist: (screenId: string, playlistId: string | null) => latest.current.onDefaultPlaylist(screenId, playlistId),
+      onRules: (screenId: string, rules: ScheduleRulePatch) => latest.current.onRules(screenId, rules),
+    }),
+    [],
+  );
   return (
     <>
       <div className="hd">
@@ -64,8 +77,8 @@ export function ScheduleView({
           serverRules={rulesByScreen[screen.id]}
           playlists={playlists}
           canEdit={canEdit}
-          onDefaultPlaylist={onDefaultPlaylist}
-          onRules={onRules}
+          onDefaultPlaylist={handlers.onDefaultPlaylist}
+          onRules={handlers.onRules}
         />
       ))}
     </>
@@ -81,7 +94,7 @@ type ScreenScheduleCardProps = {
   onRules: ScheduleViewProps["onRules"];
 };
 
-function ScreenScheduleCard({
+const ScreenScheduleCard = memo(function ScreenScheduleCard({
   screen,
   serverRules,
   playlists,
@@ -89,6 +102,9 @@ function ScreenScheduleCard({
   onDefaultPlaylist,
   onRules,
 }: ScreenScheduleCardProps) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  // Controls (one playlist select per option) are the heavy part; build them only when the card is near the screen.
+  const showBody = useHasBeenInView(cardRef);
   const [draftRules, setDraftRules] = useState<ScheduleRuleRecord[]>(serverRules ?? []);
   const [defaultPlaylistId, setDefaultPlaylistId] = useState<string | null>(screen.defaultPlaylistId);
   const draftRulesRef = useRef(draftRules);
@@ -157,13 +173,15 @@ function ScreenScheduleCard({
   const isScheduleLoading = !hydratedRef.current && serverRules === undefined;
 
   return (
-    <div className="card" data-testid={`schedule-screen-${screen.id}`}>
+    <div ref={cardRef} className="card" data-testid={`schedule-screen-${screen.id}`} style={showBody ? undefined : { minHeight: 140 }}>
       <div className="hd">
         <div>
           <b>{screen.name}</b> <span className="mut">{screen.place || "No location"}</span>
         </div>
         <span className="mut">Playing now: {playing}</span>
       </div>
+      {showBody ? (
+      <>
       <label className="field-label" htmlFor={`schedule-default-${screen.id}`}>Default</label>
       <select
         id={`schedule-default-${screen.id}`}
@@ -300,6 +318,8 @@ function ScreenScheduleCard({
       >
         Add rule
       </button>
+      </>
+      ) : null}
     </div>
   );
-}
+});

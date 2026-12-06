@@ -19,10 +19,11 @@ export async function requireRouteId(params: RouteParams): Promise<string> {
 
 type RouteParams = Promise<Record<string, string | string[] | undefined>>;
 
-export function parsePage(request: Request): PageQuery {
+export function parsePage(request: Request, options: { maxLimit?: number; defaultLimit?: number } = {}): PageQuery {
   const url = new URL(request.url);
+  const maxLimit = options.maxLimit ?? 1000;
   return {
-    limit: clampInteger(url.searchParams.get("limit"), 1, 1000, 1000),
+    limit: clampInteger(url.searchParams.get("limit"), 1, maxLimit, options.defaultLimit ?? maxLimit),
     offset: clampInteger(url.searchParams.get("offset"), 0, 100_000, 0),
   };
 }

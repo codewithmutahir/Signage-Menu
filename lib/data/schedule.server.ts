@@ -53,6 +53,38 @@ export async function listScheduleForOrg(
   return map;
 }
 
+/** Rules for many screens in two queries. Ids outside the organization are silently dropped. */
+export async function listScheduleForScreens(
+  supabase: SupabaseClient,
+  organizationId: string,
+  screenIds: string[],
+): Promise<Record<string, ScheduleRuleRecord[]>> {
+  const result: Record<string, ScheduleRuleRecord[]> = {};
+  if (screenIds.length === 0) return result;
+  const { data: screens, error: screensError } = await supabase
+    .from("screens")
+    .select("id")
+    .eq("org_id", organizationId)
+    .in("id", screenIds);
+  throwDatabaseError(screensError, "Could not load the schedule.");
+  const ids = (Array.isArray(screens) ? screens : []).flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
+  for (const id of ids) result[id] = [];
+  if (ids.length === 0) return result;
+
+  const { data, error } = await supabase
+    .from("schedule_rules")
+    .select("id, screen_id, days, time_from, time_to, playlist_id, position")
+    .in("screen_id", ids)
+    .order("position", { ascending: true });
+  throwDatabaseError(error, "Could not load the schedule.");
+  for (const row of Array.isArray(data) ? data : []) {
+    if (!row || typeof row.screen_id !== "string" || !(row.screen_id in result)) continue;
+    const parsed = parseRule(row);
+    if (parsed) result[row.screen_id].push(parsed);
+  }
+  return result;
+}
+
 export async function listScheduleForScreen(
   supabase: SupabaseClient,
   organizationId: string,

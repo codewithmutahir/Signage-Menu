@@ -1,13 +1,19 @@
 import { apiOk, assertAllowedKeys, clientAddress, enforceRateLimit, readJsonObject, withRoute } from "@/lib/api/http";
 import { parsePage, requireTemplateName } from "@/lib/api/validation";
-import { createTemplate, listTemplates, requireZones } from "@/lib/data/catalog.server";
+import {
+  createTemplate,
+  FIRST_TEMPLATE_PAGE,
+  listTemplates,
+  requireZones,
+  TEMPLATE_PAGE_DEFAULT_LIMIT,
+  TEMPLATE_PAGE_MAX_LIMIT,
+} from "@/lib/data/catalog.server";
 import { requireEditor, requireMember } from "@/lib/data/members";
-
-const FULL_PAGE = { limit: 1000, offset: 0 };
 
 export const GET = withRoute(async (request) => {
   const { supabase } = await requireMember();
-  return apiOk(await listTemplates(supabase, parsePage(request)));
+  const query = parsePage(request, { maxLimit: TEMPLATE_PAGE_MAX_LIMIT, defaultLimit: TEMPLATE_PAGE_DEFAULT_LIMIT });
+  return apiOk(await listTemplates(supabase, query));
 });
 
 export const POST = withRoute(async (request) => {
@@ -16,5 +22,5 @@ export const POST = withRoute(async (request) => {
   const body = await readJsonObject(request);
   assertAllowedKeys(body, ["name", "zones"]);
   await createTemplate(supabase, membership.organizationId, userId, requireTemplateName(body.name), requireZones(body.zones));
-  return apiOk(await listTemplates(supabase, FULL_PAGE), 201);
+  return apiOk(await listTemplates(supabase, FIRST_TEMPLATE_PAGE), 201);
 });

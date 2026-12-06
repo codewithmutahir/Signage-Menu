@@ -4,6 +4,8 @@ import type { MenuItem } from "@/lib/menu/types";
 export type ItemPagePayload = {
   items: MenuItem[];
   nextCursor: string | null;
+  /** Count of rows matching the search (all items when search is empty). */
+  total: number;
 };
 
 export const ITEM_PAGE_DEFAULT_LIMIT = 50;

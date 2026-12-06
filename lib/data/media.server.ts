@@ -48,19 +48,29 @@ export async function getMediaPage(
     .from("media_assets")
     .select("id, name, path, byte_size, created_at")
     .eq("org_id", organizationId);
+  // Count uses the same search filter as the list, but no cursor and no page limit.
+  let countRequest = supabase
+    .from("media_assets")
+    .select("id", { count: "exact", head: true })
+    .eq("org_id", organizationId);
   if (page.query) {
-    request = request.ilike("name", `%${escapeLikePattern(page.query)}%`);
+    const pattern = `%${escapeLikePattern(page.query)}%`;
+    request = request.ilike("name", pattern);
+    countRequest = countRequest.ilike("name", pattern);
   }
   if (page.cursor) {
     // Raw timestamp text from the cursor (validated in decodeMediaCursor) keeps microseconds.
     const { createdAt, id } = page.cursor;
     request = request.or(`created_at.lt.${createdAt},and(created_at.eq.${createdAt},id.lt.${id})`);
   }
-  const { data, error } = await request
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(page.limit + 1);
+  const [pageResponse, countResponse] = await Promise.all([
+    request.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(page.limit + 1),
+    countRequest,
+  ]);
+  const { data, error } = pageResponse;
   throwDatabaseError(error, "Could not load the media library.");
+  throwDatabaseError(countResponse.error, "Could not load the media library.");
+  const total = countResponse.count ?? 0;
 
   const rows = Array.isArray(data) ? data : [];
   const hasMore = rows.length > page.limit;
@@ -77,6 +87,7 @@ export async function getMediaPage(
       return parsed ? [parsed] : [];
     }),
     nextCursor,
+    total,
     storage: await getOrgStorageUsage(supabase, organizationId),
   };
 }

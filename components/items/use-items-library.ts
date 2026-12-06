@@ -19,6 +19,8 @@ export type ItemsLibrary = {
   /** Set when the first page or the next page failed. Shown with Retry. */
   error: string | null;
   hasMore: boolean;
+  /** Server count for the current search. Kept in step with saves and removes on loaded rows. */
+  total: number;
   ensureLoaded: () => void;
   setQuery: (text: string) => void;
   loadMore: () => void;
@@ -67,6 +69,7 @@ function messageFor(error: unknown): string {
 export function useItemsLibrary(): ItemsLibrary {
   const [items, setItems] = useState<MenuItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [total, setTotal] = useState(0);
   const [query, setQueryDraft] = useState("");
   const [status, setStatus] = useState<LoadStatus>("idle");
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -79,6 +82,8 @@ export function useItemsLibrary(): ItemsLibrary {
   const cursorRef = useRef<string | null>(null);
   const loadingMoreRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Mirrors the loaded rows so applyItems/removeItem can tell new rows from edits without a side effect in a state updater.
+  const itemsRef = useRef<MenuItem[]>([]);
 
   const updateStatus = useCallback((next: LoadStatus) => {
     statusRef.current = next;
@@ -100,6 +105,7 @@ export function useItemsLibrary(): ItemsLibrary {
         cursorRef.current = page.nextCursor;
         setItems(page.items);
         setNextCursor(page.nextCursor);
+        setTotal(page.total);
         updateStatus("ready");
       } catch (caught) {
         if (generation !== generationRef.current) return;
@@ -166,6 +172,10 @@ export function useItemsLibrary(): ItemsLibrary {
     if (statusRef.current === "idle") return;
     const lowerQuery = queryRef.current.toLowerCase();
     const hasMore = cursorRef.current !== null;
+    const known = new Set(itemsRef.current.map((item) => item.id));
+    // Only a brand-new row changes the count; edits to visible rows do not.
+    const added = changed.filter((item) => !known.has(item.id) && matchesItemQuery(item, lowerQuery)).length;
+    if (added > 0) setTotal((current) => current + added);
     setItems((current) =>
       changed.reduce(
         (list, item) => (matchesItemQuery(item, lowerQuery) ? placeItem(list, item, hasMore) : list.filter((row) => row.id !== item.id)),
@@ -175,8 +185,13 @@ export function useItemsLibrary(): ItemsLibrary {
   }, []);
 
   const removeItem = useCallback((id: string) => {
+    if (itemsRef.current.some((item) => item.id === id)) setTotal((current) => Math.max(0, current - 1));
     setItems((current) => current.filter((item) => item.id !== id));
   }, []);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   useEffect(() => {
     return () => {
@@ -192,6 +207,7 @@ export function useItemsLibrary(): ItemsLibrary {
       isLoadingMore,
       error,
       hasMore: nextCursor !== null,
+      total,
       ensureLoaded,
       setQuery,
       loadMore: () => void loadMore(),
@@ -199,6 +215,6 @@ export function useItemsLibrary(): ItemsLibrary {
       applyItems,
       removeItem,
     }),
-    [items, query, status, isLoadingMore, error, nextCursor, ensureLoaded, setQuery, loadMore, retry, applyItems, removeItem],
+    [items, query, status, isLoadingMore, error, nextCursor, total, ensureLoaded, setQuery, loadMore, retry, applyItems, removeItem],
   );
 }

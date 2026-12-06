@@ -87,7 +87,9 @@ Never trust an org id or screen id from the client when the server already knows
 - Validate input on the server (`lib/api/validation.ts`, allowed JSON keys, size limits).
 - Rate-limit sensitive uploads and auth routes.
 - Block cross-origin writes (same-origin check in `withRoute`).
-- Prefer existing route shapes under `/api/...`. Do not invent a parallel API style.
+- Public API is versioned: clients call `/api/v1/...`. Handlers stay in `app/api/**`; `next.config.ts` rewrites `/api/v1/*` to them, so legacy `/api/*` URLs (TV players in the field) keep working. Add a new version only with a breaking change.
+- Every new or changed route must be documented in `lib/api/openapi.ts` (Swagger at `/api-docs`, spec at `/api/v1/openapi.json`). `tests/unit/openapi.test.ts` fails when routes and the spec differ.
+- Prefer existing route shapes. Do not invent a parallel API style.
 
 ### Errors shown to users
 

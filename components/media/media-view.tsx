@@ -181,6 +181,11 @@ export function MediaView({ media, storage, library, canEdit, onUploadFile, onDe
           style={{ maxWidth: 260 }}
         />
       </div>
+      {media.length > 0 ? (
+        <p className="mut" style={{ margin: "0 0 8px" }} aria-live="polite">
+          Showing {media.length} of {library.total} {library.total === 1 ? "image" : "images"}
+        </p>
+      ) : null}
 
       {showFirstError ? (
         <div role="alert" className="mut" style={{ display: "flex", gap: 12, alignItems: "center", margin: "8px 0" }}>

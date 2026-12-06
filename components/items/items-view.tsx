@@ -70,6 +70,11 @@ export function ItemsView(props: ItemsViewProps) {
         onChange={(event) => library.setQuery(event.target.value)}
         style={{ margin: "0 0 12px", maxWidth: 320 }}
       />
+      {items.length > 0 ? (
+        <p className="mut" style={{ margin: "0 0 8px" }} aria-live="polite">
+          Showing {items.length} of {library.total} {library.total === 1 ? "item" : "items"}
+        </p>
+      ) : null}
       {isFirstLoad ? <p className="mut">Loading items…</p> : null}
       {showFirstError ? (
         <p className="mut" role="alert">

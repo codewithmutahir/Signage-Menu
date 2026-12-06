@@ -150,6 +150,8 @@ export type MediaDeletePayload = {
 export type MediaPagePayload = {
   items: MediaAssetRecord[];
   nextCursor: string | null;
+  /** Count for the current search, not just the loaded page. */
+  total: number;
   storage: MediaStorageUsage;
 };
 

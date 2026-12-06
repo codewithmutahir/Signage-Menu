@@ -36,7 +36,7 @@ import {
   fetchActivity,
   fetchLocations,
   fetchPlaylists,
-  fetchScreenSchedule,
+  fetchSchedules,
   fetchScreens,
   fetchSession,
   fetchTeam,
@@ -96,6 +96,9 @@ type WorkspaceView = WorkspaceNav | "design";
 /** Activity includes online status; refresh when revisiting after this window. */
 const ACTIVITY_CACHE_TTL_MS = 45_000;
 
+/** Matches the server limit on /api/schedules. */
+const SCHEDULE_BATCH_SIZE = 200;
+
 function useLatestList<T>(initial: T[]) {
   const [scope] = useState(() => createRequestScope());
   const [items, setItems] = useState(initial);
@@ -106,9 +109,10 @@ function useLatestList<T>(initial: T[]) {
   // Local edit after a save. Unlike replace, it keeps an in-flight load alive.
   const update = useCallback((apply: (current: T[]) => T[]) => setItems(apply), []);
   const start = useCallback(() => scope.startRequest(), [scope]);
+  // Polls return fresh objects every time; keep the old array when nothing changed so rows don't re-render.
   const publish = useCallback((requestId: number, next: T[]) => {
     if (!scope.isRequest(requestId)) return false;
-    setItems(next);
+    setItems((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
     return true;
   }, [scope]);
   const isCurrent = useCallback((requestId: number) => scope.isRequest(requestId), [scope]);
@@ -128,6 +132,9 @@ export function DashboardApp({
     initial.session.status === "confirm-email" ? { status: "signed-out" } : initial.session,
   );
   const [view, setView] = useState<WorkspaceView>("activity");
+  // Screens stays mounted after the first visit: leaving and returning must not rebuild every preview.
+  const [hasOpenedScreens, setHasOpenedScreens] = useState(false);
+  const [hasOpenedSchedule, setHasOpenedSchedule] = useState(false);
   const { items: screens, replace: commitScreens, start: startScreenLoad, publish: publishScreens, isCurrent: isCurrentScreenLoad } = useLatestList(initial.screens);
   // Full list (up to 1000) for screen, playlist and design pickers. The Items screen pages on its own.
   const { items, replace: replaceItems, update: updateItems } = useLatestList(initial.items);
@@ -350,12 +357,14 @@ export function DashboardApp({
     const need = schedulesGate.missing(ids, options?.force);
     if (need.length === 0) return;
     try {
-      const entries = await Promise.all(
-        need.map(async (screenId) => {
-          const payload = await fetchScreenSchedule(screenId);
-          return [screenId, payload.rules] as const;
-        }),
-      );
+      // One batch request instead of one per screen; browsers only run a few requests at a time.
+      const batches: string[][] = [];
+      for (let start = 0; start < need.length; start += SCHEDULE_BATCH_SIZE) {
+        batches.push(need.slice(start, start + SCHEDULE_BATCH_SIZE));
+      }
+      const payloads = await Promise.all(batches.map((batch) => fetchSchedules(batch)));
+      const received = Object.assign({}, ...payloads.map((payload) => payload.rules));
+      const entries = need.map((screenId) => [screenId, received[screenId] ?? []] as const);
       schedulesGate.markLoaded(need);
       setRulesByScreen((current) => ({ ...current, ...Object.fromEntries(entries) }));
     } catch (error) {
@@ -417,6 +426,8 @@ export function DashboardApp({
   function leaveTo(next: WorkspaceNav) {
     if (!confirmLeave()) return;
     setDraft(null);
+    if (next === "screens") setHasOpenedScreens(true);
+    if (next === "schedule") setHasOpenedSchedule(true);
     setView(next);
   }
 
@@ -547,7 +558,8 @@ export function DashboardApp({
           />
         ) : null}
 
-        {view === "screens" ? (
+        {hasOpenedScreens ? (
+          <div hidden={view !== "screens"}>
           <ScreensView
             screens={screens}
             items={items}
@@ -601,6 +613,7 @@ export function DashboardApp({
             }}
             onInvalid={flash}
           />
+          </div>
         ) : null}
 
         {view === "playlists" ? (
@@ -637,7 +650,8 @@ export function DashboardApp({
           />
         ) : null}
 
-        {view === "schedule" ? (
+        {hasOpenedSchedule ? (
+          <div hidden={view !== "schedule"}>
           <ScheduleView
             screens={screens}
             playlists={playlists}
@@ -664,6 +678,7 @@ export function DashboardApp({
               }
             }}
           />
+          </div>
         ) : null}
 
         {view === "locations" ? (

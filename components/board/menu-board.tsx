@@ -19,6 +19,8 @@ type MenuBoardProps = {
   selectedIndex?: number;
   onSelect?: (index: number) => void;
   onOverflowChange?: (isOverflowing: boolean) => void;
+  /** Thumbnails skip the 1 s clock timer; one paint is enough for a static preview. */
+  isPreview?: boolean;
 };
 
 function displayedRect(rect: ZoneRect, isPortrait: boolean): ZoneRect {
@@ -37,7 +39,45 @@ function paintClock(root: ParentNode) {
   });
 }
 
-export function MenuBoard({ className, orientation, zones, items, selectedIndex, onSelect, onOverflowChange }: MenuBoardProps) {
+type FitResult = { fontSize: string; over: boolean };
+
+// Fitting runs many forced layouts per text box. Its result depends only on content, so a board
+// that remounts (back to Screens, scrolling) reuses it. Results are stored only after fonts load,
+// because text measured with fallback fonts gives wrong sizes.
+const FIT_CACHE_LIMIT = 200;
+const fitCache = new Map<string, FitResult[]>();
+let fontsSettled = false;
+
+function applyFit(box: HTMLElement, entry: FitResult) {
+  const inner = box.firstElementChild;
+  if (inner instanceof HTMLElement) inner.style.fontSize = entry.fontSize;
+  if (entry.over) box.dataset.over = "1";
+  else delete box.dataset.over;
+}
+
+function fitBoxes(canvas: HTMLElement, cacheKey: string | null): boolean {
+  const boxes = Array.from(canvas.querySelectorAll<HTMLElement>(".fitbox"));
+  const cached = cacheKey ? fitCache.get(cacheKey) : undefined;
+  if (cached && cached.length === boxes.length) {
+    boxes.forEach((box, index) => applyFit(box, cached[index]));
+    return cached.some((entry) => entry.over);
+  }
+  const results = boxes.map((box): FitResult => {
+    const over = fitTextBox(box);
+    const inner = box.firstElementChild;
+    return { fontSize: inner instanceof HTMLElement ? inner.style.fontSize : "", over };
+  });
+  if (cacheKey) {
+    if (fitCache.size >= FIT_CACHE_LIMIT) {
+      const oldest = fitCache.keys().next();
+      if (!oldest.done) fitCache.delete(oldest.value);
+    }
+    fitCache.set(cacheKey, results);
+  }
+  return results.some((entry) => entry.over);
+}
+
+export function MenuBoard({ className, orientation, zones, items, selectedIndex, onSelect, onOverflowChange, isPreview = false }: MenuBoardProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const onOverflowChangeRef = useRef(onOverflowChange);
@@ -54,27 +94,28 @@ export function MenuBoard({ className, orientation, zones, items, selectedIndex,
     if (!root || !canvas) return;
     let cancelled = false;
     const measure = () => {
+      // Hidden boards report 0 size; fitting them would cache wrong font sizes.
+      if (root.clientWidth === 0 || root.clientHeight === 0) return;
       scaleCanvas(root, canvas, size.width, size.height);
-      let isOverflowing = false;
-      canvas.querySelectorAll<HTMLElement>(".fitbox").forEach((box) => {
-        if (fitTextBox(box)) isOverflowing = true;
-      });
+      const cacheKey = fontsSettled ? JSON.stringify([isPortrait, zones, items]) : null;
+      const isOverflowing = fitBoxes(canvas, cacheKey);
       paintClock(root);
       onOverflowChangeRef.current?.(isOverflowing);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure());
     observer.observe(root);
-    const timer = window.setInterval(() => paintClock(root), 1000);
-    void document.fonts?.ready.then(() => {
+    const timer = isPreview ? null : window.setInterval(() => paintClock(root), 1000);
+    void (document.fonts?.ready ?? Promise.resolve()).then(() => {
+      fontsSettled = true;
       if (!cancelled && root.contains(canvas)) measure();
     });
     return () => {
       cancelled = true;
       observer.disconnect();
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
     };
-  }, [isPortrait, items, selectedIndex, size.height, size.width, zones]);
+  }, [isPortrait, isPreview, items, selectedIndex, size.height, size.width, zones]);
 
   return (
     <div ref={rootRef} className={["mlroot", className].filter(Boolean).join(" ")}>
