@@ -4,7 +4,7 @@ import nextTypescript from "eslint-config-next/typescript";
 const eslintConfig = [
   ...nextCoreWebVitals,
   ...nextTypescript,
-  { ignores: ["legacy/**", "playwright-report/**", "test-results/**", "blob-report/**"] },
+  { ignores: ["playwright-report/**", "test-results/**", "blob-report/**"] },
 ];
 
 export default eslintConfig;
