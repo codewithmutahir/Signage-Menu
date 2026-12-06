@@ -1,10 +1,3 @@
-create extension if not exists pg_trgm with schema extensions;
-
-create index if not exists items_name_trgm_idx
-  on public.items using gin (name extensions.gin_trgm_ops);
-create index if not exists items_category_trgm_idx
-  on public.items using gin (category extensions.gin_trgm_ops);
-
 create or replace function public.items_page(
   p_org_id uuid,
   p_limit integer,
@@ -19,9 +12,19 @@ stable
 security invoker
 set search_path = public, extensions
 as $$
-  select i.*  
+  select i.*
   from public.items i
   where i.org_id = p_org_id
+    and (
+      p_query = ''
+      or i.name ilike '%' || p_query || '%'
+      or i.category ilike '%' || p_query || '%'
+    )
+    and (
+      p_after_id is null
+      or (i.category, i.name, i.id)
+         > (p_after_category, p_after_name, p_after_id)
+    )
   order by i.category, i.name, i.id
   limit least(greatest(p_limit, 1), 100);
 $$;
