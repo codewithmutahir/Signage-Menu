@@ -7,6 +7,8 @@ import { AuthPanel } from "@/components/auth/auth-panel";
 import { OrganizationPanel } from "@/components/auth/organization-panel";
 import { DesignEditor, type DesignDraft } from "@/components/design/design-editor";
 import { ItemsView } from "@/components/items/items-view";
+import { useItemsLibrary } from "@/components/items/use-items-library";
+import { listCategories } from "@/lib/menu/categories";
 import { LocationsView } from "@/components/locations/locations-view";
 import { MediaView } from "@/components/media/media-view";
 import { useMediaLibrary } from "@/components/media/use-media-library";
@@ -86,6 +88,7 @@ type DashboardInitial = {
   items: MenuItem[];
   templates: TemplateRecord[];
   loadError: string | null;
+  itemsError: string | null;
 };
 
 type WorkspaceView = WorkspaceNav | "design";
@@ -124,7 +127,14 @@ export function DashboardApp({
   );
   const [view, setView] = useState<WorkspaceView>("activity");
   const { items: screens, replace: commitScreens, start: startScreenLoad, publish: publishScreens, isCurrent: isCurrentScreenLoad } = useLatestList(initial.screens);
-  const { items, replace: commitItems } = useLatestList(initial.items);
+  // Full list (up to 1000) for screen, playlist and design pickers. The Items screen pages on its own.
+  const { items, replace: replaceItems } = useLatestList(initial.items);
+  const itemsLibrary = useItemsLibrary();
+  const { ensureLoaded: ensureItemsLoaded } = itemsLibrary;
+  const commitItems = (next: MenuItem[]) => {
+    replaceItems(next);
+    itemsLibrary.patchFrom(next);
+  };
   const { items: templates, replace: commitTemplates } = useLatestList(initial.templates);
   const {
     items: playlists,
@@ -361,8 +371,9 @@ export function DashboardApp({
     }
     if (view === "locations" || view === "design" || view === "team" || view === "schedule") void loadLocations();
     if (view === "media" || view === "design" || view === "items") void loadMedia();
+    if (view === "items") ensureItemsLoaded();
     if (view === "team") void loadTeam();
-  }, [loadActivity, loadLocations, loadMedia, loadPlaylists, loadTeam, refreshScreens, session.status, view]);
+  }, [ensureItemsLoaded, loadActivity, loadLocations, loadMedia, loadPlaylists, loadTeam, refreshScreens, session.status, view]);
 
   // Schedules depend on the screen list; keep this separate so place/name saves do not refetch locations.
   useEffect(() => {
@@ -481,12 +492,24 @@ export function DashboardApp({
 
         {view === "items" ? (
           <ItemsView
-            items={items}
+            itemsLibrary={itemsLibrary}
+            categories={listCategories(items)}
+            itemsError={initial.itemsError}
             media={media}
             library={mediaLibrary}
             canEdit={ready.canEdit}
-            onAdd={async () => { await run(async () => commitItems((await createItem()).items)); }}
-            onSample={async () => { await run(async () => commitItems((await createSampleMenu()).items)); }}
+            onAdd={async () => {
+              await run(async () => {
+                commitItems((await createItem()).items);
+                itemsLibrary.reload();
+              });
+            }}
+            onSample={async () => {
+              await run(async () => {
+                commitItems((await createSampleMenu()).items);
+                itemsLibrary.reload();
+              });
+            }}
             onName={(id, name) => { void run(async () => { commitItems((await updateItem(id, { name })).items); flash("Saved"); }); }}
             onPrice={(id, price) => { void run(async () => { commitItems((await updateItem(id, { price })).items); flash("Saved"); }); }}
             onCategory={(id, category) => { void run(async () => { commitItems((await updateItem(id, { category })).items); flash("Saved"); }); }}
@@ -511,7 +534,12 @@ export function DashboardApp({
             }}
             onImageStyle={async (id, style) => { await run(async () => { commitItems((await updateItem(id, { imageStyle: style })).items); flash("Saved"); }); }}
             onRemoveImage={async (id) => { await run(async () => { commitItems((await deleteItemImage(id)).items); flash("Photo removed"); }); }}
-            onDelete={async (id) => { await run(async () => commitItems((await deleteItem(id)).items)); }}
+            onDelete={async (id) => {
+              await run(async () => {
+                commitItems((await deleteItem(id)).items);
+                itemsLibrary.reload();
+              });
+            }}
             onInvalid={flash}
           />
         ) : null}

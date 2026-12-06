@@ -15,28 +15,40 @@ export type DashboardInitial = {
   items: MenuItem[];
   templates: TemplateRecord[];
   loadError: string | null;
+  /** Items have their own error so a failed item load does not hide screens or templates. */
+  itemsError: string | null;
 };
+
+const ITEMS_LOAD_FALLBACK = "Could not load menu items.";
 
 export async function loadDashboard(): Promise<DashboardInitial> {
   const session = await getSessionState();
   if (session.status !== "ready") {
-    return { session, screens: [], items: [], templates: [], loadError: null };
+    return { session, screens: [], items: [], templates: [], loadError: null, itemsError: null };
   }
   try {
     const { supabase, userId } = await requireUser();
     const membership = await loadMembership(supabase, userId);
-    const [screens, items, templates] = await Promise.all([
+    const [screens, itemsResult, templates] = await Promise.all([
       listScreens(supabase, FIRST_PAGE),
-      listItems(supabase, FIRST_PAGE),
+      listItems(supabase, FIRST_PAGE).then(
+        (page) => ({ page, error: null }),
+        (error: unknown) => {
+          console.error(error);
+          return { page: null, error: error instanceof DataError ? error.message : ITEMS_LOAD_FALLBACK };
+        },
+      ),
       listTemplates(supabase, FIRST_PAGE),
     ]);
-    const truncated = [screens, items, templates].some((result) => result.page.total > result.items.length);
+    const items = itemsResult.page;
+    const truncated = [screens, templates, items].some((result) => result !== null && result.page.total > result.items.length);
     return {
       session,
       screens: membership ? filterScreensForMember(screens.items, membership) : screens.items,
-      items: items.items,
+      items: items?.items ?? [],
       templates: templates.items,
       loadError: truncated ? "Some records were not loaded because the list is larger than 1000." : null,
+      itemsError: itemsResult.error,
     };
   } catch (error) {
     console.error(error);
@@ -46,6 +58,7 @@ export async function loadDashboard(): Promise<DashboardInitial> {
       items: [],
       templates: [],
       loadError: error instanceof DataError ? error.message : "Could not load your menu data.",
+      itemsError: null,
     };
   }
 }

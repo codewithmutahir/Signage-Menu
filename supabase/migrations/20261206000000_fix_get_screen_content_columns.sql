@@ -1,8 +1,3 @@
--- Fix get_screen_content: it referenced columns that the live schema does not have.
--- schedule_rules uses time_from / time_to / position (see lib/data/schedule.server.ts),
--- and playlist_items uses duration_sec (see lib/data/playlists.server.ts).
--- Only those column references changed; the output shape is unchanged.
-
 CREATE OR REPLACE FUNCTION public.get_screen_content(p_token text)
  RETURNS jsonb
  LANGUAGE plpgsql

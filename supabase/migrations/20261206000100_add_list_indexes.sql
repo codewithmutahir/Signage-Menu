@@ -1,9 +1,3 @@
--- Indexes for org-scoped list queries (GET routes in lib/data/*.server.ts).
--- Each index starts with org_id because every list query filters by org first,
--- then sorts by the column(s) listed here. Additive only; safe to re-run.
--- Run manually in the MenuLoop SQL editor (no CLI deploy yet).
-
--- items: listItems — .eq(org_id) .order(category).order(name)
 create index if not exists items_org_category_name_id_idx
   on public.items (org_id, category, name, id);
 

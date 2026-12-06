@@ -5,13 +5,17 @@ import { useRef, useState } from "react";
 import { ItemPhoto } from "@/components/board/item-photo";
 import { fileFromMediaAsset, MediaPickerModal } from "@/components/media/media-picker-modal";
 import type { MediaLibrary } from "@/components/media/use-media-library";
+import type { ItemsLibrary } from "@/components/items/use-items-library";
 import { ActionButton } from "@/components/ui/action-button";
-import { listCategories } from "@/lib/menu/categories";
 import { MAX_ITEM_IMAGE_BYTES } from "@/lib/menu/item-image";
 import type { ItemImageStyle, MediaAssetRecord, MenuItem } from "@/lib/menu/types";
 
 type ItemsViewProps = {
-  items: MenuItem[];
+  itemsLibrary: ItemsLibrary;
+  /** Category suggestions come from the full list so they do not shrink with search or paging. */
+  categories: string[];
+  /** Error from the full dashboard list (pickers). The paged list shows its own error. */
+  itemsError: string | null;
   media: MediaAssetRecord[];
   library: MediaLibrary;
   canEdit: boolean;
@@ -30,7 +34,13 @@ type ItemsViewProps = {
 };
 
 export function ItemsView(props: ItemsViewProps) {
-  const categories = listCategories(props.items);
+  const library = props.itemsLibrary;
+  const items = library.items;
+  const isEmpty = items.length === 0 && library.status === "ready" && library.query === "";
+  const isNoMatch = items.length === 0 && library.status === "ready" && library.query !== "";
+  const isFirstLoad = items.length === 0 && library.status === "loading";
+  const showFirstError = items.length === 0 && library.status === "error";
+  const showMoreError = items.length > 0 && library.error !== null;
   return (
     <>
       <div className="hd">
@@ -47,10 +57,27 @@ export function ItemsView(props: ItemsViewProps) {
       <p className="mut" style={{ margin: "6px 0 16px" }}>
         These items appear on your menu board zones. Add a photo, change a price, or mark something sold out and every screen updates within about 30 seconds.
       </p>
+      {props.itemsError ? <p className="mut" role="alert">{props.itemsError}</p> : null}
       <datalist id="categories">
-        {categories.map((category) => <option key={category} value={category} />)}
+        {props.categories.map((category) => <option key={category} value={category} />)}
       </datalist>
-      {props.items.length === 0 ? (
+      <input
+        type="search"
+        aria-label="Search menu items"
+        placeholder="Search by name or category"
+        value={library.query}
+        maxLength={80}
+        onChange={(event) => library.setQuery(event.target.value)}
+        style={{ margin: "0 0 12px", maxWidth: 320 }}
+      />
+      {isFirstLoad ? <p className="mut">Loading items…</p> : null}
+      {showFirstError ? (
+        <p className="mut" role="alert">
+          <span>{library.error ?? "Could not load menu items."}</span>{" "}
+          <button className="btn alt" type="button" onClick={library.retry}>Retry</button>
+        </p>
+      ) : null}
+      {isEmpty ? (
         <>
           <p className="mut empty">No items yet. Add your first item, or start with a sample menu you can edit.</p>
           <ActionButton
@@ -60,16 +87,36 @@ export function ItemsView(props: ItemsViewProps) {
             onAction={props.onSample}
           />
         </>
-      ) : (
-        <>
+      ) : null}
+      {isNoMatch ? <p className="mut empty">No items match that search.</p> : null}
+      {items.length > 0 ? (
+        <div aria-busy={library.isLoadingMore || undefined}>
           <div className="irow ih"><span>Item</span><span>Price</span><span>Category</span><span>Status</span><span /></div>
-          {props.items.map((item) => (
+          {items.map((item) => (
             <div className="item-card" key={item.id}>
               <ItemRow item={item} {...props} />
             </div>
           ))}
-        </>
-      )}
+        </div>
+      ) : null}
+      {showMoreError ? (
+        <p className="mut" role="alert">
+          <span>{library.error}</span>{" "}
+          <button className="btn alt" type="button" onClick={library.retry}>Retry</button>
+        </p>
+      ) : null}
+      {library.hasMore ? (
+        <button
+          className={library.isLoadingMore ? "btn alt busy" : "btn alt"}
+          type="button"
+          disabled={library.isLoadingMore}
+          aria-busy={library.isLoadingMore || undefined}
+          onClick={library.loadMore}
+        >
+          {library.isLoadingMore ? <span className="btn-spinner" aria-hidden /> : null}
+          {library.isLoadingMore ? "Loading…" : "Load more"}
+        </button>
+      ) : null}
     </>
   );
 }

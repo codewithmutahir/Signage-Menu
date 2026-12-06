@@ -1,4 +1,5 @@
 import type { PageResult } from "@/lib/api/http";
+import type { ItemPagePayload } from "@/lib/menu/item-page";
 import type {
   ActivityDashboard,
   ItemImageStyle,
@@ -99,8 +100,12 @@ export function unpairScreen(id: string): Promise<PageResult<ScreenRecord>> {
   return apiRequest(`/api/screens/${id}/pairing`, "DELETE");
 }
 
-export function fetchItems(): Promise<PageResult<MenuItem>> {
-  return apiRequest("/api/items", "GET");
+export function fetchItems(options: { cursor?: string | null; query?: string } = {}): Promise<ItemPagePayload> {
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.query) params.set("q", options.query);
+  const qs = params.toString();
+  return apiRequest(qs ? `/api/items?${qs}` : "/api/items", "GET");
 }
 
 export function createItem(): Promise<PageResult<MenuItem>> {

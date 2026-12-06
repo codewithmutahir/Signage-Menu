@@ -1,0 +1,176 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { fetchItems } from "@/lib/api/browser";
+import type { MenuItem } from "@/lib/menu/types";
+
+const SEARCH_DEBOUNCE_MS = 350;
+const LOAD_ERROR_FALLBACK = "Could not load menu items.";
+
+type LoadStatus = "idle" | "loading" | "ready" | "error";
+
+export type ItemsLibrary = {
+  items: MenuItem[];
+  /** Search text as typed. Updates on every keystroke; the fetch is debounced. */
+  query: string;
+  status: LoadStatus;
+  isLoadingMore: boolean;
+  /** Set when the first page or the next page failed. Shown with Retry. */
+  error: string | null;
+  hasMore: boolean;
+  ensureLoaded: () => void;
+  setQuery: (text: string) => void;
+  loadMore: () => void;
+  retry: () => void;
+  /** Fetch the first page again, e.g. after an add or delete changed which rows exist. */
+  reload: () => void;
+  /** Copy fresh field values from a full list into the loaded rows. Does not add or drop rows. */
+  patchFrom: (fresh: MenuItem[]) => void;
+};
+
+function mergeById(current: MenuItem[], next: MenuItem[]): MenuItem[] {
+  const seen = new Set(current.map((item) => item.id));
+  return [...current, ...next.filter((item) => !seen.has(item.id))];
+}
+
+function messageFor(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : LOAD_ERROR_FALLBACK;
+}
+
+/**
+ * Paged item list for the Items screen. Pickers elsewhere keep the full list from the dashboard.
+ * A generation counter drops responses from an older query or reload (latest-wins).
+ */
+export function useItemsLibrary(): ItemsLibrary {
+  const [items, setItems] = useState<MenuItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [query, setQueryDraft] = useState("");
+  const [status, setStatus] = useState<LoadStatus>("idle");
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const generationRef = useRef(0);
+  const statusRef = useRef<LoadStatus>("idle");
+  const queryRef = useRef("");
+  const cursorRef = useRef<string | null>(null);
+  const loadingMoreRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const updateStatus = useCallback((next: LoadStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
+
+  const loadFirst = useCallback(
+    async (text: string) => {
+      const generation = ++generationRef.current;
+      queryRef.current = text;
+      loadingMoreRef.current = false;
+      setIsLoadingMore(false);
+      setMoreFailed(false);
+      setError(null);
+      updateStatus("loading");
+      try {
+        const page = await fetchItems({ query: text });
+        if (generation !== generationRef.current) return;
+        cursorRef.current = page.nextCursor;
+        setItems(page.items);
+        setNextCursor(page.nextCursor);
+        updateStatus("ready");
+      } catch (caught) {
+        if (generation !== generationRef.current) return;
+        setError(messageFor(caught));
+        updateStatus("error");
+      }
+    },
+    [updateStatus],
+  );
+
+  const ensureLoaded = useCallback(() => {
+    if (statusRef.current !== "idle" && statusRef.current !== "error") return;
+    void loadFirst(queryRef.current);
+  }, [loadFirst]);
+
+  const setQuery = useCallback(
+    (text: string) => {
+      setQueryDraft(text);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      const trimmed = text.trim();
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (trimmed === queryRef.current) return;
+        void loadFirst(trimmed);
+      }, SEARCH_DEBOUNCE_MS);
+    },
+    [loadFirst],
+  );
+
+  const loadMore = useCallback(async () => {
+    const cursor = cursorRef.current;
+    if (!cursor || loadingMoreRef.current || statusRef.current !== "ready") return;
+    const generation = generationRef.current;
+    loadingMoreRef.current = true;
+    setIsLoadingMore(true);
+    setMoreFailed(false);
+    setError(null);
+    try {
+      const page = await fetchItems({ query: queryRef.current, cursor });
+      if (generation !== generationRef.current) return;
+      cursorRef.current = page.nextCursor;
+      setItems((current) => mergeById(current, page.items));
+      setNextCursor(page.nextCursor);
+      loadingMoreRef.current = false;
+      setIsLoadingMore(false);
+    } catch (caught) {
+      if (generation !== generationRef.current) return;
+      loadingMoreRef.current = false;
+      setIsLoadingMore(false);
+      setMoreFailed(true);
+      setError(messageFor(caught));
+    }
+  }, []);
+
+  const retry = useCallback(() => {
+    if (moreFailed) {
+      void loadMore();
+      return;
+    }
+    void loadFirst(queryRef.current);
+  }, [loadFirst, loadMore, moreFailed]);
+
+  const reload = useCallback(() => {
+    if (statusRef.current === "idle") return;
+    void loadFirst(queryRef.current);
+  }, [loadFirst]);
+
+  const patchFrom = useCallback((fresh: MenuItem[]) => {
+    const byId = new Map(fresh.map((item) => [item.id, item]));
+    setItems((current) => current.map((item) => byId.get(item.id) ?? item));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  return useMemo(
+    () => ({
+      items,
+      query,
+      status,
+      isLoadingMore,
+      error,
+      hasMore: nextCursor !== null,
+      ensureLoaded,
+      setQuery,
+      loadMore: () => void loadMore(),
+      retry,
+      reload,
+      patchFrom,
+    }),
+    [items, query, status, isLoadingMore, error, nextCursor, ensureLoaded, setQuery, loadMore, retry, reload, patchFrom],
+  );
+}

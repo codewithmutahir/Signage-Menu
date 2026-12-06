@@ -5,6 +5,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PageQuery, PageResult } from "@/lib/api/http";
 import { DataError, throwDatabaseError } from "@/lib/data/errors";
 import { recordActivity } from "@/lib/data/activity.server";
+import { encodeItemCursor, type ItemPagePayload, type ItemPageQuery } from "@/lib/menu/item-page";
+import { escapeLikePattern } from "@/lib/media/storage";
 import {
   cleanupItemImageObject,
   readItemImage,
@@ -227,6 +229,49 @@ export async function listItems(supabase: SupabaseClient, query: PageQuery): Pro
     query,
     count,
   );
+}
+
+/** One keyset page of items for the Items screen. Other callers still use listItems. */
+export async function getItemPage(
+  supabase: SupabaseClient,
+  organizationId: string,
+  page: ItemPageQuery,
+): Promise<ItemPagePayload> {
+  const { data, error } = await supabase.rpc("items_page", {
+    p_org_id: organizationId,
+    p_limit: page.limit + 1,
+    p_query: escapeLikePattern(page.query),
+    p_after_category: page.cursor?.category ?? null,
+    p_after_name: page.cursor?.name ?? null,
+    p_after_id: page.cursor?.id ?? null,
+  });
+  throwDatabaseError(error, "Could not load menu items.");
+
+  const rows = Array.isArray(data) ? data : [];
+  const hasMore = rows.length > page.limit;
+  const pageRows = hasMore ? rows.slice(0, page.limit) : rows;
+  const items = parseRows(pageRows, parseItem);
+  const images = await readItemImages(
+    supabase,
+    items.map((item) => item.id),
+  );
+  // The cursor must hold the raw sort values from the row, not parseItem's "Other" fallback.
+  const lastRow = pageRows[pageRows.length - 1] as { id?: unknown; name?: unknown; category?: unknown } | undefined;
+  const nextCursor =
+    hasMore && lastRow && typeof lastRow.id === "string" && typeof lastRow.name === "string"
+      ? encodeItemCursor({
+          category: typeof lastRow.category === "string" ? lastRow.category : "",
+          name: lastRow.name,
+          id: lastRow.id,
+        })
+      : null;
+  return {
+    items: items.map((item) => {
+      const image = images.get(item.id);
+      return image ? { ...item, image } : item;
+    }),
+    nextCursor,
+  };
 }
 
 async function firstItemCategory(supabase: SupabaseClient): Promise<string> {

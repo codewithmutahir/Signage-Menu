@@ -1,13 +1,14 @@
 import { apiOk, clientAddress, enforceRateLimit, withRoute } from "@/lib/api/http";
-import { parsePage } from "@/lib/api/validation";
-import { createItem, listItems } from "@/lib/data/catalog.server";
+import { createItem, getItemPage, listItems } from "@/lib/data/catalog.server";
 import { requireEditor, requireMember } from "@/lib/data/members";
+import { parseItemPageQuery } from "@/lib/menu/item-page";
 
 const FULL_PAGE = { limit: 1000, offset: 0 };
 
 export const GET = withRoute(async (request) => {
-  const { supabase } = await requireMember();
-  return apiOk(await listItems(supabase, parsePage(request)));
+  const { supabase, membership } = await requireMember();
+  const page = parseItemPageQuery(new URL(request.url));
+  return apiOk(await getItemPage(supabase, membership.organizationId, page));
 });
 
 export const POST = withRoute(async (request) => {
