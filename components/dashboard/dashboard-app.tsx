@@ -1,0 +1,819 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { ActivityView } from "@/components/activity/activity-view";
+import { AuthPanel } from "@/components/auth/auth-panel";
+import { OrganizationPanel } from "@/components/auth/organization-panel";
+import { DesignEditor, type DesignDraft } from "@/components/design/design-editor";
+import { ItemsView } from "@/components/items/items-view";
+import { LocationsView } from "@/components/locations/locations-view";
+import { MediaView } from "@/components/media/media-view";
+import { PlaylistsView } from "@/components/playlists/playlists-view";
+import { ScheduleView } from "@/components/schedule/schedule-view";
+import { ScreensView } from "@/components/screens/screens-view";
+import { AppShell, Toast, type WorkspaceNav } from "@/components/shell/app-shell";
+import { TeamView } from "@/components/team/team-view";
+import {
+  ApiError,
+  createItem,
+  createLocation,
+  createPlaylist,
+  createSampleMenu,
+  createScreen,
+  createTemplate,
+  deleteItem,
+  deleteItemImage,
+  deleteLocation,
+  deleteMediaMany,
+  deletePlaylist,
+  deleteScreen,
+  deleteSignageSlide,
+  deleteTemplate,
+  fetchActivity,
+  fetchLocations,
+  fetchMedia,
+  fetchPlaylists,
+  fetchScreenSchedule,
+  fetchScreens,
+  fetchSession,
+  fetchTeam,
+  inviteTeamMember,
+  pairScreen,
+  removeTeamMember,
+  renameLocation,
+  signOut,
+  unpairScreen,
+  updateActivitySettings,
+  updateItem,
+  updatePlaylist,
+  updateScreen,
+  updateScreenSchedule,
+  updateTeamMember,
+  uploadItemImage,
+  uploadMedia,
+} from "@/lib/api/browser";
+import { createRequestScope } from "@/lib/async/concurrency";
+import {
+  createKeyedResourceGate,
+  createResourceGate,
+  createTtlResourceGate,
+} from "@/lib/async/resource-gate";
+import { zonesForScreen } from "@/lib/menu/design";
+import { parseSlideSrc, slideSources } from "@/lib/menu/signage";
+import type {
+  ActivityDashboard,
+  LocationRecord,
+  MediaAssetRecord,
+  MediaStorageUsage,
+  MenuItem,
+  OrgAlertSettings,
+  PlaylistRecord,
+  ScheduleRuleRecord,
+  ScreenRecord,
+  SessionResponse,
+  TeamInviteRecord,
+  TeamMemberRecord,
+  TemplateRecord,
+} from "@/lib/menu/types";
+
+function sameAlertSettings(a: OrgAlertSettings, b: OrgAlertSettings): boolean {
+  return a.offline === b.offline && a.empty === b.empty && a.sold === b.sold;
+}
+
+type DashboardInitial = {
+  session: SessionResponse;
+  screens: ScreenRecord[];
+  items: MenuItem[];
+  templates: TemplateRecord[];
+  loadError: string | null;
+};
+
+type WorkspaceView = WorkspaceNav | "design";
+
+/** Activity includes online status; refresh when revisiting after this window. */
+const ACTIVITY_CACHE_TTL_MS = 45_000;
+
+function useLatestList<T>(initial: T[]) {
+  const [scope] = useState(() => createRequestScope());
+  const [items, setItems] = useState(initial);
+  const replace = useCallback((next: T[]) => {
+    scope.startRequest();
+    setItems(next);
+  }, [scope]);
+  const start = useCallback(() => scope.startRequest(), [scope]);
+  const publish = useCallback((requestId: number, next: T[]) => {
+    if (!scope.isRequest(requestId)) return false;
+    setItems(next);
+    return true;
+  }, [scope]);
+  const isCurrent = useCallback((requestId: number) => scope.isRequest(requestId), [scope]);
+  return { items, replace, start, publish, isCurrent };
+}
+
+export function DashboardApp({
+  initial,
+  accountMode,
+  authNotice,
+}: {
+  initial: DashboardInitial;
+  accountMode: "in" | "up";
+  authNotice: string;
+}) {
+  const [session, setSession] = useState<Exclude<SessionResponse, { status: "confirm-email" }>>(
+    initial.session.status === "confirm-email" ? { status: "signed-out" } : initial.session,
+  );
+  const [view, setView] = useState<WorkspaceView>("activity");
+  const { items: screens, replace: commitScreens, start: startScreenLoad, publish: publishScreens, isCurrent: isCurrentScreenLoad } = useLatestList(initial.screens);
+  const { items, replace: commitItems } = useLatestList(initial.items);
+  const { items: templates, replace: commitTemplates } = useLatestList(initial.templates);
+  const {
+    items: playlists,
+    replace: commitPlaylists,
+    start: startPlaylistLoad,
+    publish: publishPlaylists,
+    isCurrent: isCurrentPlaylistLoad,
+  } = useLatestList<PlaylistRecord>([]);
+  const [locations, setLocations] = useState<LocationRecord[]>([]);
+  const [isLocationsLoading, setIsLocationsLoading] = useState(false);
+  const [media, setMedia] = useState<MediaAssetRecord[]>([]);
+  const [mediaStorage, setMediaStorage] = useState<MediaStorageUsage | null>(null);
+  const [teamMembers, setTeamMembers] = useState<TeamMemberRecord[]>([]);
+  const [teamInvites, setTeamInvites] = useState<TeamInviteRecord[]>([]);
+  const [activity, setActivity] = useState<ActivityDashboard | null>(null);
+  const [rulesByScreen, setRulesByScreen] = useState<Record<string, ScheduleRuleRecord[]>>({});
+  const [draft, setDraft] = useState<DesignDraft | null>(null);
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(
+    initial.loadError ? { id: 1, message: initial.loadError } : null,
+  );
+  const isBusy = useRef(false);
+  const timeouts = useRef<number[]>([]);
+  const alertSettingsDesired = useRef<OrgAlertSettings | null>(null);
+  const alertSettingsSaved = useRef<OrgAlertSettings | null>(null);
+  const alertSettingsBusy = useRef(false);
+  const [locationsGate] = useState(() => createResourceGate());
+  const [playlistsGate] = useState(() => createResourceGate());
+  const [mediaGate] = useState(() => createResourceGate());
+  const [teamGate] = useState(() => createResourceGate());
+  const [activityGate] = useState(() => createTtlResourceGate(ACTIVITY_CACHE_TTL_MS));
+  const [schedulesGate] = useState(() => createKeyedResourceGate());
+  const flash = useCallback((message: string) => {
+    setToast({ id: Date.now(), message });
+  }, []);
+
+  const handleError = useCallback(async (error: unknown) => {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 409)) {
+      try {
+        const next = await fetchSession();
+        setSession(next.status === "confirm-email" ? { status: "signed-out" } : next);
+        setDraft(null);
+        setView("activity");
+      } catch (refreshError) {
+        setToast({ id: Date.now(), message: refreshError instanceof Error ? refreshError.message : "Something went wrong." });
+      }
+      return;
+    }
+    setToast({ id: Date.now(), message: error instanceof Error ? error.message : "Something went wrong." });
+  }, []);
+
+  const run = useCallback(async (task: () => Promise<void>) => {
+    if (isBusy.current) return false;
+    isBusy.current = true;
+    try {
+      await task();
+      return true;
+    } catch (error) {
+      await handleError(error);
+      return false;
+    } finally {
+      isBusy.current = false;
+    }
+  }, [handleError]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
+
+  useEffect(() => {
+    const pending = timeouts.current;
+    return () => {
+      for (const timeout of pending) window.clearTimeout(timeout);
+    };
+  }, []);
+
+  const refreshScreens = useCallback(async () => {
+    const requestId = startScreenLoad();
+    try {
+      const page = await fetchScreens();
+      publishScreens(requestId, page.items);
+    } catch (error) {
+      if (!isCurrentScreenLoad(requestId)) return;
+      await handleError(error);
+    }
+  }, [handleError, isCurrentScreenLoad, publishScreens, startScreenLoad]);
+
+  const loadActivity = useCallback(async (options?: { force?: boolean }) => {
+    if (!activityGate.shouldLoad(options?.force)) return;
+    try {
+      const next = await fetchActivity();
+      activityGate.markLoaded();
+      const pending = alertSettingsDesired.current;
+      const saved = alertSettingsSaved.current;
+      const hasPending =
+        alertSettingsBusy.current ||
+        Boolean(pending && saved && !sameAlertSettings(pending, saved));
+      // A slow refresh must not clobber checkboxes the user already toggled.
+      if (hasPending && pending) {
+        setActivity({ ...next, settings: pending });
+        return;
+      }
+      alertSettingsSaved.current = next.settings;
+      alertSettingsDesired.current = next.settings;
+      setActivity(next);
+    } catch (error) {
+      await handleError(error);
+    }
+  }, [activityGate, handleError]);
+
+  const flushAlertSettings = useCallback(async () => {
+    if (alertSettingsBusy.current) return;
+    alertSettingsBusy.current = true;
+    try {
+      while (
+        alertSettingsDesired.current &&
+        (!alertSettingsSaved.current || !sameAlertSettings(alertSettingsDesired.current, alertSettingsSaved.current))
+      ) {
+        const toSave = alertSettingsDesired.current;
+        const rollbackTo = alertSettingsSaved.current;
+        try {
+          const next = await updateActivitySettings(toSave);
+          alertSettingsSaved.current = next;
+          // Never paint an intermediate save over a newer optimistic toggle.
+          if (alertSettingsDesired.current && sameAlertSettings(alertSettingsDesired.current, next)) {
+            setActivity((current) => (current ? { ...current, settings: next } : current));
+          }
+        } catch (error) {
+          const desired = alertSettingsDesired.current;
+          if (desired && sameAlertSettings(desired, toSave)) {
+            alertSettingsDesired.current = rollbackTo;
+            if (rollbackTo) {
+              setActivity((current) => (current ? { ...current, settings: rollbackTo } : current));
+            }
+            await handleError(error);
+            return;
+          }
+          // User already toggled again; keep going toward the latest desired value.
+          await handleError(error);
+        }
+      }
+    } finally {
+      alertSettingsBusy.current = false;
+      if (
+        alertSettingsDesired.current &&
+        (!alertSettingsSaved.current || !sameAlertSettings(alertSettingsDesired.current, alertSettingsSaved.current))
+      ) {
+        void flushAlertSettings();
+      }
+    }
+  }, [handleError]);
+
+  const loadPlaylists = useCallback(async (options?: { force?: boolean }) => {
+    if (!playlistsGate.shouldLoad(options?.force)) return;
+    const requestId = startPlaylistLoad();
+    try {
+      const next = await fetchPlaylists();
+      if (!publishPlaylists(requestId, next)) return;
+      playlistsGate.markLoaded();
+    } catch (error) {
+      if (!isCurrentPlaylistLoad(requestId)) return;
+      await handleError(error);
+    }
+  }, [handleError, isCurrentPlaylistLoad, playlistsGate, publishPlaylists, startPlaylistLoad]);
+
+  const loadLocations = useCallback(async (options?: { force?: boolean }) => {
+    if (!locationsGate.shouldLoad(options?.force)) return;
+    const showLoading = !locationsGate.isLoaded();
+    if (showLoading) setIsLocationsLoading(true);
+    try {
+      setLocations(await fetchLocations());
+      locationsGate.markLoaded();
+    } catch (error) {
+      await handleError(error);
+    } finally {
+      if (showLoading) setIsLocationsLoading(false);
+    }
+  }, [handleError, locationsGate]);
+
+  const applyMediaLibrary = useCallback((payload: { assets: MediaAssetRecord[]; storage: MediaStorageUsage }) => {
+    setMedia(payload.assets);
+    setMediaStorage(payload.storage);
+    mediaGate.markLoaded();
+  }, [mediaGate]);
+
+  const loadMedia = useCallback(async (options?: { force?: boolean }) => {
+    if (!mediaGate.shouldLoad(options?.force)) return;
+    try {
+      applyMediaLibrary(await fetchMedia());
+    } catch (error) {
+      await handleError(error);
+    }
+  }, [applyMediaLibrary, handleError, mediaGate]);
+
+  const loadTeam = useCallback(async (options?: { force?: boolean }) => {
+    if (!teamGate.shouldLoad(options?.force)) return;
+    try {
+      const payload = await fetchTeam();
+      setTeamMembers(payload.members);
+      setTeamInvites(payload.invites);
+      teamGate.markLoaded();
+    } catch (error) {
+      await handleError(error);
+    }
+  }, [handleError, teamGate]);
+
+  const loadSchedules = useCallback(async (screenList: ScreenRecord[], options?: { force?: boolean }) => {
+    const ids = screenList.map((screen) => screen.id);
+    const need = schedulesGate.missing(ids, options?.force);
+    if (need.length === 0) return;
+    try {
+      const entries = await Promise.all(
+        need.map(async (screenId) => {
+          const payload = await fetchScreenSchedule(screenId);
+          return [screenId, payload.rules] as const;
+        }),
+      );
+      schedulesGate.markLoaded(need);
+      setRulesByScreen((current) => ({ ...current, ...Object.fromEntries(entries) }));
+    } catch (error) {
+      await handleError(error);
+    }
+  }, [handleError, schedulesGate]);
+
+  const invalidateActivity = useCallback(() => {
+    activityGate.invalidate();
+  }, [activityGate]);
+
+  useEffect(() => {
+    if (session.status !== "ready") return;
+    if (view === "activity") void loadActivity();
+    if (view === "playlists") {
+      void loadPlaylists();
+      // Playlist slide pickers need the current Screens list, not a stale SSR snapshot.
+      void refreshScreens();
+    }
+    if (view === "locations" || view === "design" || view === "team" || view === "schedule") void loadLocations();
+    if (view === "media" || view === "design" || view === "items") void loadMedia();
+    if (view === "team") void loadTeam();
+  }, [loadActivity, loadLocations, loadMedia, loadPlaylists, loadTeam, refreshScreens, session.status, view]);
+
+  // Schedules depend on the screen list; keep this separate so place/name saves do not refetch locations.
+  useEffect(() => {
+    if (session.status !== "ready") return;
+    if (view !== "schedule" && view !== "locations") return;
+    void loadPlaylists();
+    void loadSchedules(screens);
+  }, [loadPlaylists, loadSchedules, screens, session.status, view]);
+
+  useEffect(() => {
+    if (session.status !== "ready" || view !== "screens") return;
+    const timer = window.setInterval(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.matches("input, select, textarea")) return;
+      void refreshScreens();
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [refreshScreens, session.status, view]);
+
+  useEffect(() => {
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      if (!draft?.isDirty) return;
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [draft?.isDirty]);
+
+  function confirmLeave(): boolean {
+    if (!draft?.isDirty) return true;
+    return window.confirm("Leave without saving your design changes?");
+  }
+
+  function leaveTo(next: WorkspaceNav) {
+    if (!confirmLeave()) return;
+    setDraft(null);
+    setView(next);
+  }
+
+  async function handleSignOut() {
+    try {
+      await signOut();
+    } catch (error) {
+      await handleError(error);
+      return;
+    }
+    setSession({ status: "signed-out" });
+    commitScreens([]);
+    commitItems([]);
+    commitTemplates([]);
+    commitPlaylists([]);
+    setLocations([]);
+    setMedia([]);
+    setMediaStorage(null);
+    setTeamMembers([]);
+    setTeamInvites([]);
+    setActivity(null);
+    setRulesByScreen({});
+    locationsGate.invalidate();
+    playlistsGate.invalidate();
+    mediaGate.invalidate();
+    teamGate.invalidate();
+    activityGate.invalidate();
+    schedulesGate.invalidate();
+    alertSettingsDesired.current = null;
+    alertSettingsSaved.current = null;
+    setDraft(null);
+    setView("activity");
+  }
+
+  if (session.status === "signed-out") {
+    return (
+      <>
+        <AuthPanel mode={accountMode} notice={authNotice} />
+        <Toast message={toast?.message ?? null} />
+      </>
+    );
+  }
+
+  if (session.status === "needs-organization") {
+    return (
+      <>
+        <OrganizationPanel onSignOut={() => { void handleSignOut(); }} />
+        <Toast message={toast?.message ?? null} />
+      </>
+    );
+  }
+
+  const ready = session;
+  const shellView: WorkspaceNav = view === "design" ? "screens" : view;
+
+  return (
+    <>
+      <AppShell
+        organizationName={ready.organizationName}
+        email={ready.email}
+        activeView={shellView}
+        onNavigate={leaveTo}
+        onSignOut={() => { void handleSignOut(); }}
+      >
+        {view === "activity" ? (
+          <ActivityView
+            data={activity}
+            canEdit={ready.canEdit}
+            onRefresh={async () => { await loadActivity({ force: true }); }}
+            onToggleSetting={(key, value) => {
+              const base = alertSettingsDesired.current ?? activity?.settings;
+              if (!base) return;
+              if (!alertSettingsSaved.current) alertSettingsSaved.current = base;
+              const settings = { ...base, [key]: value };
+              alertSettingsDesired.current = settings;
+              setActivity((current) => (current ? { ...current, settings } : current));
+              void flushAlertSettings();
+            }}
+          />
+        ) : null}
+
+        {view === "items" ? (
+          <ItemsView
+            items={items}
+            media={media}
+            canEdit={ready.canEdit}
+            onAdd={async () => { await run(async () => commitItems((await createItem()).items)); }}
+            onSample={async () => { await run(async () => commitItems((await createSampleMenu()).items)); }}
+            onName={(id, name) => { void run(async () => { commitItems((await updateItem(id, { name })).items); flash("Saved"); }); }}
+            onPrice={(id, price) => { void run(async () => { commitItems((await updateItem(id, { price })).items); flash("Saved"); }); }}
+            onCategory={(id, category) => { void run(async () => { commitItems((await updateItem(id, { category })).items); flash("Saved"); }); }}
+            onAvailability={(item) => {
+              void run(async () => {
+                commitItems((await updateItem(item.id, { available: !item.available })).items);
+                invalidateActivity();
+              });
+            }}
+            onUploadImage={async (id, file) => {
+              const ok = await run(async () => {
+                commitItems((await uploadItemImage(id, file)).items);
+                flash("Photo saved");
+              });
+              if (!ok) throw new Error("Could not save the photo.");
+            }}
+            onUploadMedia={async (file) => {
+              const ok = await run(async () => {
+                applyMediaLibrary(await uploadMedia(file));
+              });
+              if (!ok) throw new Error("Could not upload the image.");
+            }}
+            onImageStyle={async (id, style) => { await run(async () => { commitItems((await updateItem(id, { imageStyle: style })).items); flash("Saved"); }); }}
+            onRemoveImage={async (id) => { await run(async () => { commitItems((await deleteItemImage(id)).items); flash("Photo removed"); }); }}
+            onDelete={async (id) => { await run(async () => commitItems((await deleteItem(id)).items)); }}
+            onInvalid={flash}
+          />
+        ) : null}
+
+        {view === "screens" ? (
+          <ScreensView
+            screens={screens}
+            items={items}
+            canEdit={ready.canEdit}
+            onAdd={async () => {
+              await run(async () => {
+                commitScreens((await createScreen()).items);
+                invalidateActivity();
+              });
+            }}
+            onRename={(id, name) => { void run(async () => { commitScreens((await updateScreen(id, { name })).items); flash("Saved"); }); }}
+            onDesign={(screen) => {
+              setDraft({
+                screenId: screen.id,
+                name: screen.name,
+                orientation: screen.orientation,
+                place: screen.place,
+                zones: zonesForScreen(screen.zones),
+                selectedIndex: 0,
+                isDirty: false,
+              });
+              setView("design");
+            }}
+            onPair={async (id, code) => {
+              await run(async () => {
+                commitScreens((await pairScreen(id, code)).items);
+                invalidateActivity();
+                flash("Paired. The TV will connect in a few seconds.");
+                timeouts.current.push(window.setTimeout(() => {
+                  void refreshScreens();
+                }, 5000));
+              });
+            }}
+            onUnpair={async (id) => {
+              await run(async () => {
+                commitScreens((await unpairScreen(id)).items);
+                invalidateActivity();
+              });
+            }}
+            onDelete={async (id) => {
+              await run(async () => {
+                commitScreens((await deleteScreen(id)).items);
+                schedulesGate.invalidate(id);
+                setRulesByScreen((current) => {
+                  const next = { ...current };
+                  delete next[id];
+                  return next;
+                });
+                invalidateActivity();
+              });
+            }}
+            onInvalid={flash}
+          />
+        ) : null}
+
+        {view === "playlists" ? (
+          <PlaylistsView
+            playlists={playlists}
+            screens={screens}
+            items={items}
+            canEdit={ready.canEdit}
+            onCreate={async () => {
+              await run(async () => {
+                commitPlaylists(await createPlaylist());
+                playlistsGate.markLoaded();
+                invalidateActivity();
+              });
+            }}
+            onDelete={async (id) => {
+              await run(async () => {
+                commitPlaylists(await deletePlaylist(id));
+                playlistsGate.markLoaded();
+                invalidateActivity();
+              });
+            }}
+            onSave={async (id, patch) => {
+              // Optimistic slide edits can fire back-to-back; skip the global run() lock.
+              try {
+                commitPlaylists(await updatePlaylist(id, patch));
+                playlistsGate.markLoaded();
+                invalidateActivity();
+              } catch (error) {
+                await handleError(error);
+              }
+            }}
+            onInvalid={flash}
+          />
+        ) : null}
+
+        {view === "schedule" ? (
+          <ScheduleView
+            screens={screens}
+            playlists={playlists}
+            rulesByScreen={rulesByScreen}
+            canEdit={ready.canEdit}
+            onDefaultPlaylist={async (screenId, playlistId) => {
+              // Optimistic default edits skip the global run() lock.
+              try {
+                commitScreens((await updateScreen(screenId, { defaultPlaylistId: playlistId })).items);
+                invalidateActivity();
+              } catch (error) {
+                await handleError(error);
+              }
+            }}
+            onRules={async (screenId, rules) => {
+              // Optimistic rule edits skip the global run() lock and Saved toasts.
+              try {
+                const payload = await updateScreenSchedule(screenId, { rules });
+                setRulesByScreen((current) => ({ ...current, [screenId]: payload.rules }));
+                schedulesGate.markLoaded([screenId]);
+                invalidateActivity();
+              } catch (error) {
+                await handleError(error);
+              }
+            }}
+          />
+        ) : null}
+
+        {view === "locations" ? (
+          <LocationsView
+            locations={locations}
+            screens={screens}
+            playlists={playlists}
+            rulesByScreen={rulesByScreen}
+            canEdit={ready.canEdit}
+            onAdd={async (name) =>
+              run(async () => {
+                setLocations(await createLocation(name));
+                locationsGate.markLoaded();
+              })
+            }
+            onRename={(id, name) => {
+              void run(async () => {
+                setLocations(await renameLocation(id, name));
+                locationsGate.markLoaded();
+                await refreshScreens();
+                flash("Saved");
+              });
+            }}
+            onDelete={async (id) => {
+              await run(async () => {
+                setLocations(await deleteLocation(id));
+                locationsGate.markLoaded();
+                await refreshScreens();
+              });
+            }}
+            onInvalid={flash}
+          />
+        ) : null}
+
+        {view === "team" ? (
+          <TeamView
+            members={teamMembers}
+            invites={teamInvites}
+            locations={locations}
+            canManageTeam={ready.canManageTeam}
+            currentEmail={ready.email}
+            onInvite={async (input) => {
+              let inviteToken: string | undefined;
+              const ok = await run(async () => {
+                const payload = await inviteTeamMember(input);
+                setTeamMembers(payload.members);
+                setTeamInvites(payload.invites);
+                teamGate.markLoaded();
+                inviteToken = payload.inviteToken;
+                flash("Invite created");
+              });
+              if (!ok) throw new Error("Could not create the invite.");
+              return { inviteToken };
+            }}
+            onUpdate={(input) => {
+              void run(async () => {
+                setTeamMembers(await updateTeamMember(input));
+                teamGate.markLoaded();
+                flash("Saved");
+              });
+            }}
+            onRemove={async (userId) => {
+              await run(async () => {
+                setTeamMembers(await removeTeamMember(userId));
+                teamGate.markLoaded();
+              });
+            }}
+            onInvalid={flash}
+          />
+        ) : null}
+
+        {view === "media" ? (
+          <MediaView
+            media={media}
+            storage={mediaStorage}
+            canEdit={ready.canEdit}
+            onUploadFile={async (file) => {
+              const ok = await run(async () => {
+                applyMediaLibrary(await uploadMedia(file));
+              });
+              if (ok) flash("Uploaded");
+            }}
+            onDelete={async (ids) => {
+              const ok = await run(async () => {
+                applyMediaLibrary(await deleteMediaMany(ids));
+              });
+              if (ok) flash(ids.length === 1 ? "Removed" : `Removed ${ids.length} images`);
+            }}
+          />
+        ) : null}
+
+        {view === "design" && draft ? (
+          <DesignEditor
+            draft={draft}
+            items={items}
+            templates={templates}
+            locations={locations}
+            isLocationsLoading={isLocationsLoading}
+            media={media}
+            canEdit={ready.canEdit}
+            onBack={() => leaveTo("screens")}
+            onSave={async () => {
+              const snapshot = draft.zones;
+              const orientation = draft.orientation;
+              const previous = screens.find((screen) => screen.id === draft.screenId)?.zones ?? [];
+              const previousOrientation = screens.find((screen) => screen.id === draft.screenId)?.orientation;
+              await run(async () => {
+                let nextScreens = (await updateScreen(draft.screenId, { zones: snapshot })).items;
+                if (previousOrientation !== orientation) {
+                  nextScreens = (await updateScreen(draft.screenId, { orientation })).items;
+                }
+                commitScreens(nextScreens);
+                const kept = slideSources(snapshot);
+                let warning = "";
+                for (const src of slideSources(previous)) {
+                  if (kept.has(src)) continue;
+                  const parsed = parseSlideSrc(src);
+                  if (!parsed || parsed.screenId !== draft.screenId) continue;
+                  try {
+                    await deleteSignageSlide(draft.screenId, parsed.slideId);
+                  } catch (error) {
+                    warning = error instanceof Error ? error.message : "A removed image could not be deleted.";
+                  }
+                }
+                setDraft((current) => {
+                  if (!current || JSON.stringify(current.zones) !== JSON.stringify(snapshot)) return current;
+                  return { ...current, isDirty: false };
+                });
+                invalidateActivity();
+                flash(warning ? `Design saved. ${warning}` : "Design saved");
+              });
+            }}
+            onChange={setDraft}
+            onPlace={(place) => {
+              const screenId = draft.screenId;
+              const previousPlace = screens.find((screen) => screen.id === screenId)?.place ?? "";
+              const applyPlace = (nextPlace: string) => {
+                commitScreens(
+                  screens.map((screen) => (screen.id === screenId ? { ...screen, place: nextPlace } : screen)),
+                );
+                setDraft((current) => {
+                  if (!current || current.screenId !== screenId) return current;
+                  return { ...current, place: nextPlace };
+                });
+              };
+              applyPlace(place);
+              void (async () => {
+                const requestId = startScreenLoad();
+                try {
+                  const page = await updateScreen(screenId, { place });
+                  if (!publishScreens(requestId, page.items)) return;
+                } catch (error) {
+                  if (!isCurrentScreenLoad(requestId)) return;
+                  applyPlace(previousPlace);
+                  await handleError(error);
+                }
+              })();
+            }}
+            onSaveTemplate={async (name) => run(async () => {
+              commitTemplates((await createTemplate(name, draft.zones)).items);
+              flash("Template saved");
+            })}
+            onDeleteTemplate={async (id) => {
+              await run(async () => commitTemplates((await deleteTemplate(id)).items));
+            }}
+            onUploadMedia={async (file) => {
+              const ok = await run(async () => {
+                applyMediaLibrary(await uploadMedia(file));
+              });
+              if (!ok) throw new Error("Could not upload the image.");
+            }}
+            onInvalid={flash}
+          />
+        ) : null}
+      </AppShell>
+      <Toast message={toast?.message ?? null} />
+    </>
+  );
+}

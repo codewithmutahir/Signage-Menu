@@ -1,0 +1,970 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>MenuLoop</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%BA%3C/text%3E%3C/svg%3E"
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Public+Sans:wght@400;600&display=swap"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.8/dist/umd/supabase.js"></script>
+    <script src="/render.js"></script>
+    <style>
+      :root {
+        --bg: #eef1ee;
+        --sf: #fafbf9;
+        --ink: #17302b;
+        --mut: #5c6e68;
+        --ln: #d3dcd7;
+        --bb: #17302b;
+        --bf: #f3f7f4;
+        --hot: #e3a008;
+        --bad: #c0432e;
+        --ok: #2e8b57;
+        color-scheme: light;
+        --hd: "Bricolage Grotesque", "Trebuchet MS", system-ui, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #121816;
+          --sf: #1a2320;
+          --ink: #e7efeb;
+          --mut: #93a69f;
+          --ln: #2b3833;
+          --bb: #e3a008;
+          --bf: #1a1405;
+          --bad: #e5604f;
+          color-scheme: dark;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.45 "Public Sans",
+          system-ui,
+          sans-serif;
+        padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0)
+          env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+      }
+      h1 {
+        font: 800 28px/1.1 var(--hd);
+        margin: 0;
+      }
+      .mut {
+        color: var(--mut);
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+      input,
+      select {
+        color: var(--ink);
+        background: var(--sf);
+        border: 1px solid var(--ln);
+        border-radius: 8px;
+        padding: 8px 10px;
+        width: 100%;
+      }
+      .btn {
+        background: var(--bb);
+        color: var(--bf);
+        border: 0;
+        border-radius: 8px;
+        padding: 9px 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn.alt {
+        background: transparent;
+        color: var(--ink);
+        border: 1px solid var(--ln);
+      }
+      .btn:disabled,
+      input:disabled,
+      select:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      :focus-visible {
+        outline: 2px solid var(--hot);
+        outline-offset: 2px;
+      }
+      .auth {
+        max-width: 380px;
+        margin: 12vh auto 0;
+        padding: 0 20px;
+      }
+      .auth h1 {
+        margin-bottom: 6px;
+      }
+      .auth form {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin: 18px 0;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        color: var(--mut);
+        margin-bottom: 4px;
+      }
+      .err {
+        color: var(--bad);
+        margin: 0;
+        min-height: 1.2em;
+      }
+      .link {
+        background: none;
+        border: 0;
+        color: var(--ink);
+        text-decoration: underline;
+        cursor: pointer;
+        padding: 0;
+      }
+      .app {
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        min-height: 100vh;
+      }
+      .rail {
+        padding: 22px 14px;
+        border-right: 1px solid var(--ln);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .logo {
+        font: 800 22px var(--hd);
+        margin-bottom: 18px;
+      }
+      .nav {
+        background: none;
+        border: 0;
+        text-align: left;
+        color: var(--ink);
+        cursor: pointer;
+        padding: 9px 10px;
+        border-radius: 8px;
+      }
+      .nav.on {
+        background: var(--sf);
+        font-weight: 600;
+        box-shadow: inset 3px 0 0 var(--hot);
+      }
+      .who {
+        margin-top: auto;
+        font-size: 13px;
+        word-break: break-all;
+      }
+      main {
+        padding: 26px 30px;
+        min-width: 0;
+      }
+      .hd {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 6px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 14px 1.4fr 130px 1.3fr auto;
+        gap: 14px;
+        align-items: center;
+        padding: 14px 0;
+        border-top: 1px solid var(--ln);
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #8a9a94;
+      }
+      .dot.on {
+        background: var(--ok);
+      }
+      .dot.off {
+        background: var(--bad);
+      }
+      .nm {
+        font-weight: 600;
+        max-width: 280px;
+      }
+      .pair {
+        display: flex;
+        gap: 6px;
+      }
+      .pair input {
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        max-width: 140px;
+      }
+      .empty {
+        padding: 28px 0;
+      }
+      #toast {
+        position: fixed;
+        left: 50%;
+        bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+        transform: translateX(-50%);
+        background: var(--bb);
+        color: var(--bf);
+        padding: 9px 16px;
+        border-radius: 8px;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s;
+        max-width: 90vw;
+      }
+      #toast.on {
+        opacity: 1;
+      }
+      @media (max-width: 820px) {
+        .app {
+          grid-template-columns: 1fr;
+        }
+        .rail {
+          flex-direction: row;
+          align-items: center;
+          border-right: 0;
+          border-bottom: 1px solid var(--ln);
+        }
+        .logo {
+          margin: 0 10px 0 0;
+        }
+        .who {
+          margin: 0 0 0 auto;
+        }
+        main {
+          padding: 18px 14px;
+        }
+        .row {
+          grid-template-columns: 14px 1fr;
+        }
+        .row > *:nth-child(n + 3) {
+          grid-column: 2;
+        }
+      }
+      .ed {
+        display: grid;
+        grid-template-columns: 1fr 340px;
+        gap: 22px;
+        margin-top: 14px;
+      }
+      .stagebox {
+        width: calc(100% - 14px);
+        margin: 7px;
+        aspect-ratio: 16/9;
+        border-radius: 6px;
+        box-shadow: 0 0 0 7px #262e2b;
+      }
+      .stagebox.p {
+        aspect-ratio: 9/16;
+        width: min(calc(100% - 14px), 300px);
+        margin: 7px auto;
+      }
+      #tn {
+        text-transform: none;
+        letter-spacing: normal;
+        max-width: none;
+        flex: 1;
+      }
+      .pn {
+        background: var(--sf);
+        border: 1px solid var(--ln);
+        border-radius: 10px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        align-self: start;
+      }
+      .pn h3 {
+        font: 800 17px var(--hd);
+        margin: 4px 0 0;
+      }
+      .pn hr {
+        border: 0;
+        border-top: 1px solid var(--ln);
+        margin: 2px 0;
+        width: 100%;
+      }
+      .sw {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: 2px solid var(--ln);
+        cursor: pointer;
+        margin-right: 6px;
+      }
+      .sw.on {
+        outline: 2px solid var(--hot);
+        outline-offset: 2px;
+      }
+      .ck {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        color: var(--ink);
+        font-size: 14px;
+        margin: 0;
+      }
+      .ck input {
+        width: auto;
+      }
+      .trow {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 0;
+      }
+      .irow {
+        display: grid;
+        grid-template-columns: 2fr 100px 1fr 120px 100px;
+        gap: 10px;
+        align-items: center;
+        padding: 6px 0;
+      }
+      .ih {
+        color: var(--mut);
+        font-size: 13px;
+      }
+      @media (max-width: 900px) {
+        .ed {
+          grid-template-columns: 1fr;
+        }
+        .irow {
+          grid-template-columns: 1fr 90px;
+        }
+        .ih {
+          display: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="toast" role="status"></div>
+    <script>
+      const SB_URL = "";
+      const SB_KEY = "";
+      const sb = supabase.createClient(SB_URL, SB_KEY);
+      const $ = (s) => document.querySelector(s),
+        app = $("#app");
+      const esc = (t) =>
+        String(t == null ? "" : t).replace(
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+      let me = null,
+        screens = [],
+        items = [],
+        templates = [],
+        ed = null,
+        view = "screens",
+        mode = "in",
+        armed = null,
+        armedI = null,
+        armedT = null,
+        tm;
+      const canEdit = () => me && me.role && me.role !== "viewer",
+        dis = () => (canEdit() ? "" : "disabled");
+      const clone = (o) => structuredClone(o);
+      const fld = (l, h) => `<div><label>${l}</label>${h}</div>`;
+      const opts = (o, v) =>
+        Object.entries(o)
+          .map(
+            ([k, l]) =>
+              `<option value="${esc(k)}"${k === v ? " selected" : ""}>${esc(l)}</option>`,
+          )
+          .join("");
+      function flash(m) {
+        const t = $("#toast");
+        t.textContent = m;
+        t.classList.add("on");
+        clearTimeout(tm);
+        tm = setTimeout(() => t.classList.remove("on"), 2600);
+      }
+      const ago = (ms) => {
+        const m = Math.round(ms / 6e4);
+        return m < 1
+          ? "just now"
+          : m < 60
+            ? m + " min ago"
+            : m < 1440
+              ? Math.round(m / 60) + " h ago"
+              : Math.round(m / 1440) + " d ago";
+      };
+      function log(what) {
+        if (me && me.org)
+          sb.from("activity_log")
+            .insert({ org_id: me.org.id, user_id: me.user.id, what })
+            .then(
+              () => {},
+              () => {},
+            );
+      }
+
+      /* ---------- sign in ---------- */
+      function viewAuth(err, note) {
+        app.innerHTML = `<div class="auth"><h1>MenuLoop</h1><p class="mut">${mode === "in" ? "Sign in to manage your screens." : "Create your account."}</p>
+ <form id="af"><div><label for="em">Email</label><input id="em" type="email" autocomplete="email" required></div>
+ <div><label for="pw">Password</label><input id="pw" type="password" minlength="8" autocomplete="${mode === "in" ? "current-password" : "new-password"}" required></div>
+ <p class="err" id="er">${esc(err || "")}</p><p class="mut" style="margin:0">${esc(note || "")}</p>
+ <button class="btn" id="go">${mode === "in" ? "Sign in" : "Create account"}</button></form>
+ <button class="link" data-act="mode">${mode === "in" ? "New here? Create an account" : "Have an account? Sign in"}</button></div>`;
+        $("#af").onsubmit = submitAuth;
+      }
+      async function submitAuth(e) {
+        e.preventDefault();
+        const em = $("#em").value.trim(),
+          pw = $("#pw").value;
+        $("#go").disabled = true;
+        if (mode === "in") {
+          const { error } = await sb.auth.signInWithPassword({
+            email: em,
+            password: pw,
+          });
+          if (error) return viewAuth(error.message);
+          await load();
+        } else {
+          const { data, error } = await sb.auth.signUp({
+            email: em,
+            password: pw,
+          });
+          if (error) return viewAuth(error.message);
+          if (data.session) await load();
+          else {
+            mode = "in";
+            viewAuth(
+              "",
+              "Check your email to confirm your account, then sign in.",
+            );
+          }
+        }
+      }
+      function viewOrg(err) {
+        app.innerHTML = `<div class="auth"><h1>Name your business</h1><p class="mut">This is the account your screens, menus and team will live under.</p>
+ <form id="of"><div><label for="on">Business name</label><input id="on" required maxlength="80"></div><p class="err">${esc(err || "")}</p><button class="btn" id="go">Continue</button></form>
+ <button class="link" data-act="out">Sign out</button></div>`;
+        $("#of").onsubmit = async (e) => {
+          e.preventDefault();
+          $("#go").disabled = true;
+          const { error } = await sb.rpc("create_organization", {
+            org_name: $("#on").value.trim(),
+          });
+          if (error) return viewOrg(error.message);
+          await load();
+        };
+      }
+
+      /* ---------- load ---------- */
+      async function load() {
+        const {
+          data: { user },
+        } = await sb.auth.getUser();
+        if (!user) return viewAuth();
+        const { data, error } = await sb
+          .from("memberships")
+          .select("org_id,role,organizations(name)")
+          .eq("user_id", user.id)
+          .limit(1);
+        if (error) return viewAuth(error.message);
+        if (!data.length) {
+          me = { user };
+          return viewOrg();
+        }
+        me = {
+          user,
+          role: data[0].role,
+          org: { id: data[0].org_id, name: data[0].organizations.name },
+        };
+        await Promise.all([loadScreens(), loadItems(), loadTemplates()]);
+        go();
+      }
+      async function loadScreens() {
+        const { data, error } = await sb
+          .from("screens")
+          .select("id,name,orientation,last_seen,zones,created_at")
+          .order("created_at");
+        if (error) flash(error.message);
+        else screens = data;
+      }
+      async function loadItems() {
+        const { data, error } = await sb
+          .from("items")
+          .select("id,name,price,category,available")
+          .order("category")
+          .order("name");
+        if (error) flash(error.message);
+        else items = data.map((i) => ({ ...i, price: Number(i.price) }));
+      }
+      async function loadTemplates() {
+        const { data, error } = await sb
+          .from("templates")
+          .select("id,name,zones")
+          .order("created_at");
+        if (error) flash(error.message);
+        else templates = data;
+      }
+      const go = () =>
+        view === "items"
+          ? viewItems()
+          : view === "design"
+            ? viewDesign()
+            : viewScreens();
+
+      function shell(inner) {
+        app.innerHTML = `<div class="app"><aside class="rail"><div class="logo">MenuLoop</div>
+ <button class="nav${view === "items" ? "" : " on"}" data-act="nav" data-v="screens">Screens</button><button class="nav${view === "items" ? " on" : ""}" data-act="nav" data-v="items">Menu items</button>
+ <div class="who"><b>${esc(me.org.name)}</b><br><span class="mut">${esc(me.user.email)}</span><br><button class="link" data-act="out">Sign out</button></div></aside><main>${inner}</main></div>`;
+      }
+
+      /* ---------- screens page ---------- */
+      function status(s) {
+        if (!s.last_seen) return { k: "np", l: "Not paired", d: "" };
+        const ms = Date.now() - new Date(s.last_seen),
+          o = ms < 180000;
+        return {
+          k: o ? "on" : "off",
+          l: o ? "Online" : "Offline",
+          d: (o ? "Seen " : "Last seen ") + ago(ms),
+        };
+      }
+      function viewScreens() {
+        const d = dis();
+        shell(`<div class="hd"><h1>Screens</h1><button class="btn" data-act="add" ${d}>Add screen</button></div>
+ <p class="mut" style="margin:6px 0 16px">To connect a TV, open <b>${esc(location.host)}/player</b> on it, then type the code it shows next to the screen below.</p>
+ ${
+   screens.length
+     ? screens
+         .map((s) => {
+           const st = status(s);
+           return `<div class="row"><span class="dot ${st.k}"></span>
+ <div><input class="nm" data-f="name" data-id="${s.id}" value="${esc(s.name)}" aria-label="Screen name" ${d}><div class="mut">${st.l}${st.d ? " \u00b7 " + st.d : ""}</div></div>
+ <select data-f="orient" data-id="${s.id}" aria-label="Orientation" ${d}><option value="landscape"${s.orientation === "landscape" ? " selected" : ""}>Landscape</option><option value="portrait"${s.orientation === "portrait" ? " selected" : ""}>Portrait</option></select>
+ <div class="pair"><button class="btn" data-act="design" data-id="${s.id}">Design</button>${s.last_seen ? `<button class="btn alt" data-act="unpair" data-id="${s.id}" ${d}>Unpair</button>` : `<input id="c-${s.id}" placeholder="Code" maxlength="6" aria-label="Pairing code" ${d}><button class="btn alt" data-act="pair" data-id="${s.id}" ${d}>Pair</button>`}</div>
+ <button class="btn alt" data-act="del" data-id="${s.id}" ${d}>${armed === s.id ? "Confirm delete" : "Delete"}</button></div>`;
+         })
+         .join("")
+     : '<p class="mut empty">No screens yet. Click Add screen to create your first one.</p>'
+ }`);
+      }
+
+      /* ---------- menu items page ---------- */
+      const SAMPLE = [
+        ["Chicken Biryani", 13.99, "Mains"],
+        ["Butter Chicken", 14.49, "Mains"],
+        ["Seekh Kebab Plate", 12.99, "Mains"],
+        ["Lamb Karahi", 16.99, "Mains"],
+        ["Palak Paneer", 12.49, "Mains"],
+        ["Garlic Naan", 2.99, "Sides"],
+        ["Samosa Chaat", 6.49, "Sides"],
+        ["Raita", 2.49, "Sides"],
+        ["Basmati Rice", 3.99, "Sides"],
+        ["Mango Lassi", 4.49, "Drinks"],
+        ["Masala Chai", 3.49, "Drinks"],
+        ["Fresh Lime Soda", 3.99, "Drinks"],
+      ];
+      function viewItems() {
+        const d = dis();
+        shell(`<div class="hd"><h1>Menu items</h1><div class="pair"><button class="btn" data-act="additem" ${d}>Add item</button></div></div>
+ <p class="mut" style="margin:6px 0 16px">These items appear on your menu board zones. Change a price or mark something sold out and every screen updates within about 30 seconds.</p>
+ <datalist id="cl">${ML.cats(items)
+   .map((c) => `<option value="${esc(c)}">`)
+   .join("")}</datalist>
+ ${items.length ? `<div class="irow ih"><span>Item</span><span>Price</span><span>Category</span><span>Status</span><span></span></div>` + items.map((i) => `<div class="irow"><input data-f="iname" data-id="${i.id}" value="${esc(i.name)}" aria-label="Item name" ${d}><input data-f="iprice" data-id="${i.id}" type="number" step="0.01" min="0" value="${i.price}" aria-label="Price" ${d}><input data-f="icat" data-id="${i.id}" list="cl" value="${esc(i.category)}" aria-label="Category" ${d}><button class="btn alt" data-act="avail" data-id="${i.id}" ${d}>${i.available ? "Available" : "Sold out"}</button><button class="btn alt" data-act="delitem" data-id="${i.id}" ${d}>${armedI === i.id ? "Confirm" : "Remove"}</button></div>`).join("") : `<p class="mut empty">No items yet. Add your first item, or start with a sample menu you can edit.</p><button class="btn" data-act="sample" ${d}>Add a sample menu</button>`}`);
+      }
+
+      /* ---------- design editor ---------- */
+      const DEF = {
+        menu: { title: "", cat: "all", cols: 1, prices: true, hide: false },
+        promo: { h: "Headline", s: "Details go here" },
+        clock: {},
+      };
+      function openDesign(id) {
+        const s = screens.find((x) => x.id === id);
+        ed = {
+          id,
+          name: s.name,
+          orient: s.orientation,
+          zones: clone(s.zones && s.zones.length ? s.zones : ML.PRE[0].zones),
+          sel: 0,
+          dirty: false,
+        };
+        view = "design";
+        go();
+      }
+      function zp(z, cs) {
+        if (z.t === "menu") {
+          const cur = ML.rcat(z.cat, items) || "all";
+          return (
+            fld(
+              "Title",
+              `<input data-f="ztitle" value="${esc(z.title)}" placeholder="Leave empty to use the category name">`,
+            ) +
+            fld(
+              "Show",
+              `<select data-f="zcat">${opts(Object.assign({ all: "All categories" }, Object.fromEntries(cs.map((c) => [c, c]))), cur)}</select>`,
+            ) +
+            fld(
+              "Columns",
+              `<select data-f="zcols">${opts({ 1: "1", 2: "2", 3: "3" }, String(z.cols || 1))}</select>`,
+            ) +
+            `<label class="ck"><input type="checkbox" data-f="zprices"${z.prices ? " checked" : ""}> Show prices</label><label class="ck"><input type="checkbox" data-f="zhide"${z.hide ? " checked" : ""}> Hide sold-out items</label>`
+          );
+        }
+        if (z.t === "promo")
+          return (
+            fld("Headline", `<input data-f="zh" value="${esc(z.h)}">`) +
+            fld("Text", `<input data-f="zs" value="${esc(z.s)}">`)
+          );
+        return '<p class="mut" style="margin:0">Shows the local time and date.</p>';
+      }
+      function panel() {
+        const z = ed.zones[ed.sel],
+          cs = ML.cats(items);
+        return (
+          fld(
+            "Start from a template",
+            `<select data-f="tpl"><option value="">Choose a template...</option><optgroup label="Ready-made">${ML.PRE.map((p) => `<option value="p:${p.id}">${esc(p.name)}</option>`).join("")}</optgroup>${templates.length ? `<optgroup label="My templates">${templates.map((t) => `<option value="t:${t.id}">${esc(t.name)}</option>`).join("")}</optgroup>` : ""}</select>`,
+          ) +
+          `<h3>Zone ${ed.sel + 1} of ${ed.zones.length}</h3>` +
+          fld(
+            "Content",
+            `<select data-f="zt">${opts({ menu: "Menu board", promo: "Promo text", clock: "Clock" }, z.t)}</select>`,
+          ) +
+          fld(
+            "Colours",
+            ML.THEMES.map(
+              (t, i) =>
+                `<button class="sw${z.theme === i ? " on" : ""}" data-act="theme" data-i="${i}" style="background:${t.bg};box-shadow:inset 0 0 0 5px ${t.ac}" aria-label="${t.n}"></button>`,
+            ).join(""),
+          ) +
+          zp(z, cs) +
+          "<hr>" +
+          `<div><label for="tn">Save this design as your own template</label><div class="pair"><input id="tn" placeholder="Template name" maxlength="60" ${dis()}><button class="btn" data-act="savetpl" ${dis()}>Save</button></div></div>` +
+          (templates.length
+            ? `<div><label>My templates</label>${templates.map((t) => `<div class="trow"><span>${esc(t.name)}</span><button class="btn alt" data-act="tpldel" data-id="${t.id}" ${dis()}>${armedT === t.id ? "Confirm" : "Delete"}</button></div>`).join("")}</div>`
+            : "")
+        );
+      }
+      function viewDesign() {
+        shell(`<div class="hd"><button class="btn alt" data-act="back">Back to screens</button><button class="btn" data-act="savedesign" ${dis()}>Save design</button></div>
+ <h1 style="margin-top:10px">${esc(ed.name)}</h1>
+ <div class="ed"><div><div id="stage" class="stagebox${ed.orient === "portrait" ? " p" : ""}"></div><p class="mut" id="hint" style="margin:8px 0 0;color:var(--bad)"></p><p class="mut" style="margin:6px 0 0">Click a zone in the preview to edit it. Text shrinks automatically as you add more items.</p></div><div class="pn">${panel()}</div></div>`);
+        draw();
+      }
+      function draw() {
+        const r = ML.mount(
+          $("#stage"),
+          { orientation: ed.orient, zones: ed.zones },
+          items,
+          {
+            sel: ed.sel,
+            onSelect: (i) => {
+              ed.sel = i;
+              viewDesign();
+            },
+          },
+        );
+        $("#hint").textContent = r.over
+          ? "Some text does not fit even at the smallest size. Try more columns, fewer items or a bigger zone."
+          : "";
+      }
+
+      /* ---------- clicks ---------- */
+      const leave = () =>
+        !(ed && ed.dirty) ||
+        confirm("Leave without saving your design changes?");
+      app.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-act]");
+        if (!b) return;
+        const a = b.dataset.act,
+          id = b.dataset.id;
+        if (a === "mode") {
+          mode = mode === "in" ? "up" : "in";
+          return viewAuth();
+        }
+        if (a === "out") {
+          await sb.auth.signOut();
+          me = null;
+          mode = "in";
+          return viewAuth();
+        }
+        if (a === "nav" || a === "back") {
+          if (!leave()) return;
+          ed = null;
+          view = a === "back" ? "screens" : b.dataset.v;
+          return go();
+        }
+        if (a === "design") return openDesign(id);
+        if (a === "theme") {
+          ed.zones[ed.sel].theme = +b.dataset.i;
+          ed.dirty = true;
+          return viewDesign();
+        }
+        if (a === "savedesign") {
+          const { error } = await sb
+            .from("screens")
+            .update({ zones: ed.zones })
+            .eq("id", ed.id);
+          if (error) return flash(error.message);
+          ed.dirty = false;
+          log("Saved a screen design");
+          flash("Design saved");
+          return loadScreens();
+        }
+        if (a === "savetpl") {
+          const name = $("#tn").value.trim();
+          if (!name) return flash("Give your template a name first.");
+          const { error } = await sb
+            .from("templates")
+            .insert({ org_id: me.org.id, name, zones: ed.zones });
+          if (error) return flash(error.message);
+          log("Saved a template");
+          await loadTemplates();
+          flash("Template saved");
+          return viewDesign();
+        }
+        if (a === "tpldel") {
+          if (armedT !== id) {
+            armedT = id;
+            return viewDesign();
+          }
+          armedT = null;
+          const { error } = await sb.from("templates").delete().eq("id", id);
+          if (error) return flash(error.message);
+          await loadTemplates();
+          return viewDesign();
+        }
+        if (a === "additem") {
+          const { error } = await sb
+            .from("items")
+            .insert({
+              org_id: me.org.id,
+              name: "New item",
+              price: 0,
+              category: (items[0] && items[0].category) || "Mains",
+            });
+          if (error) return flash(error.message);
+          await loadItems();
+          return viewItems();
+        }
+        if (a === "sample") {
+          const { error } = await sb
+            .from("items")
+            .insert(
+              SAMPLE.map(([name, price, category]) => ({
+                org_id: me.org.id,
+                name,
+                price,
+                category,
+              })),
+            );
+          if (error) return flash(error.message);
+          log("Added a sample menu");
+          await loadItems();
+          return viewItems();
+        }
+        if (a === "avail") {
+          const i = items.find((x) => x.id === id),
+            { error } = await sb
+              .from("items")
+              .update({ available: !i.available })
+              .eq("id", id);
+          if (error) return flash(error.message);
+          log("Marked " + i.name + (i.available ? " sold out" : " available"));
+          await loadItems();
+          return viewItems();
+        }
+        if (a === "delitem") {
+          if (armedI !== id) {
+            armedI = id;
+            return viewItems();
+          }
+          armedI = null;
+          const { error } = await sb.from("items").delete().eq("id", id);
+          if (error) return flash(error.message);
+          await loadItems();
+          return viewItems();
+        }
+        if (a === "add") {
+          const { error } = await sb
+            .from("screens")
+            .insert({ org_id: me.org.id, name: "New screen" });
+          if (error) return flash(error.message);
+          log("Added a screen");
+        } else if (a === "pair") {
+          const code = ($("#c-" + id).value || "").trim().toUpperCase();
+          if (code.length !== 6)
+            return flash("Enter the 6-character code shown on the TV.");
+          const { data, error } = await sb.rpc("claim_pairing_code", {
+            p_code: code,
+            p_screen: id,
+          });
+          if (error) return flash(error.message);
+          if (!data)
+            return flash(
+              "That code was not found or has expired. Check the TV and try again.",
+            );
+          log("Paired a screen");
+          flash("Paired. The TV will connect in a few seconds.");
+          setTimeout(refresh, 5000);
+        } else if (a === "unpair") {
+          const { error } = await sb.rpc("unpair_screen", { p_screen: id });
+          if (error) return flash(error.message);
+          log("Unpaired a screen");
+        } else if (a === "del") {
+          if (armed !== id) {
+            armed = id;
+            return viewScreens();
+          }
+          armed = null;
+          const { error } = await sb.from("screens").delete().eq("id", id);
+          if (error) return flash(error.message);
+          log("Deleted a screen");
+        }
+        await loadScreens();
+        go();
+      });
+
+      /* ---------- edits ---------- */
+      app.addEventListener("input", onEdit);
+      app.addEventListener("change", onEdit);
+      async function onEdit(e) {
+        const t = e.target,
+          f = t.dataset.f;
+        if (!f) return;
+        const ch = e.type === "change",
+          id = t.dataset.id,
+          v = t.type === "checkbox" ? t.checked : t.value;
+        if (f === "name" || f === "orient") {
+          if (!ch) return;
+          const patch = f === "name" ? { name: v.trim() } : { orientation: v };
+          if (f === "name" && !patch.name)
+            return flash("A screen needs a name.");
+          const { error } = await sb.from("screens").update(patch).eq("id", id);
+          if (error) return flash(error.message);
+          flash("Saved");
+          log("Updated a screen");
+          return loadScreens();
+        }
+        if (f === "iname" || f === "iprice" || f === "icat") {
+          if (!ch) return;
+          const i = items.find((x) => x.id === id),
+            patch =
+              f === "iname"
+                ? { name: v.trim() }
+                : f === "iprice"
+                  ? { price: Math.max(0, parseFloat(v) || 0) }
+                  : { category: v.trim() || "Other" };
+          if (f === "iname" && !patch.name)
+            return flash("An item needs a name.");
+          const { error } = await sb.from("items").update(patch).eq("id", id);
+          if (error) return flash(error.message);
+          Object.assign(i, patch);
+          return flash("Saved");
+        }
+        if (!ed) return;
+        const z = ed.zones[ed.sel];
+        if (f === "tpl") {
+          if (!ch || !v) return;
+          if (
+            !confirm(
+              "Replace the current design with this template? Unsaved changes will be lost.",
+            )
+          )
+            return viewDesign();
+          const src =
+            v[0] === "p"
+              ? ML.PRE.find((p) => p.id === v.slice(2))
+              : templates.find((x) => x.id === v.slice(2));
+          if (!src) return;
+          ed.zones = clone(src.zones);
+          ed.sel = 0;
+          ed.dirty = true;
+          return viewDesign();
+        }
+        if (f === "zt") {
+          if (!ch) return;
+          ed.zones[ed.sel] = Object.assign(
+            { t: v, r: z.r, theme: z.theme },
+            DEF[v],
+          );
+          ed.dirty = true;
+          return viewDesign();
+        }
+        const set = {
+          ztitle: () => (z.title = v),
+          zcat: () => (z.cat = v),
+          zcols: () => (z.cols = +v),
+          zprices: () => (z.prices = v),
+          zhide: () => (z.hide = v),
+          zh: () => (z.h = v),
+          zs: () => (z.s = v),
+        };
+        if (set[f]) {
+          set[f]();
+          ed.dirty = true;
+          draw();
+        }
+      }
+
+      async function refresh() {
+        if (!me || !me.org || view !== "screens") return;
+        if (
+          document.activeElement &&
+          document.activeElement.matches("input,select")
+        )
+          return;
+        await loadScreens();
+        viewScreens();
+      }
+      setInterval(refresh, 20000);
+      if (typeof window !== "undefined") {
+        window.addEventListener("beforeunload", (e) => {
+          if (ed && ed.dirty) {
+            e.preventDefault();
+            e.returnValue = "";
+          }
+        });
+      }
+      sb.auth.onAuthStateChange((ev) => {
+        if (ev === "SIGNED_OUT") {
+          me = null;
+          viewAuth();
+        }
+      });
+      load();
+    </script>
+  </body>
+</html>

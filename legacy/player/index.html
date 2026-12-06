@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MenuLoop Player</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.8/dist/umd/supabase.js"></script>
+<script src="/render.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#0D1210;color:#F2EFE6;font:20px/1.4 system-ui,sans-serif;cursor:none}
+#p{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px}
+h1{font:800 min(22vw,170px)/1 'Bricolage Grotesque','Trebuchet MS',system-ui,sans-serif;letter-spacing:.08em;color:#E3A008;margin:.15em 0}
+p{margin:0}.small{position:fixed;bottom:8px;right:12px;font-size:14px;color:#F2EFE6;background:#0008;border-radius:6px;padding:0 8px;z-index:5}
+</style>
+</head>
+<body>
+<div id="p"></div>
+<script>
+const SB_URL='';
+const SB_KEY='';
+const sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+const LS='menuloop-device',root=document.getElementById('p');
+const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let dev=null,loop=null,last=null;
+try{dev=JSON.parse(localStorage.getItem(LS))}catch(e){}
+try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}
+
+function showCode(code){root.innerHTML=`<div><p>Pair this screen</p><h1>${esc(code)}</h1><p>In MenuLoop, open Screens and enter this code.</p></div>`}
+function showMsg(m){root.innerHTML=`<div><p>${esc(m)}</p></div>`}
+async function newCode(){
+ clearInterval(loop);last=null;
+ try{const{data,error}=await sb.rpc('request_pairing_code');if(error)throw error;
+  showCode(data.code);let busy=false;
+  loop=setInterval(async()=>{if(busy)return;busy=true;
+   try{const{data:r}=await sb.rpc('poll_pairing',{p_code:data.code,p_secret:data.secret});
+    if(r&&r.status==='paired'){clearInterval(loop);dev={token:r.token};localStorage.setItem(LS,JSON.stringify(dev));run()}
+    else if(r&&r.status==='expired'){clearInterval(loop);newCode()}}catch(e){}
+   busy=false},3000)}
+ catch(e){showMsg('Cannot reach MenuLoop. Trying again...');setTimeout(newCode,5000)}}
+function show(d){
+ const b=document.getElementById('bd');if(b)b.textContent='';
+ if(last&&last.version===d.version)return;
+ last=d;const sc=d.screen;
+ if(!sc.zones||!sc.zones.length){root.innerHTML=`<div><p style="opacity:.7">Connected</p><h1 style="font-size:min(12vw,110px);letter-spacing:0">${esc(sc.name)}</h1><p>No design yet. In MenuLoop, open Screens and click Design.</p></div>`;return}
+ root.innerHTML='<div id="st" style="position:fixed;inset:0"></div><div id="bd" class="small"></div>';
+ ML.mount(document.getElementById('st'),{orientation:sc.orientation,zones:sc.zones},d.items.map(i=>({...i,price:Number(i.price)})))}
+async function tick(){
+ try{const{data,error}=await sb.rpc('get_screen_content',{p_token:dev.token});if(error)throw error;
+  if(data===null){localStorage.removeItem(LS);dev=null;return newCode()}
+  show(data)}
+ catch(e){const f=document.getElementById('bd');if(f)f.textContent='Offline. Showing the last content.'}}
+function run(){clearInterval(loop);tick();loop=setInterval(tick,30000)}
+dev&&dev.token?run():newCode();
+</script>
+</body>
+</html>
