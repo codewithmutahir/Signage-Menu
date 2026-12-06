@@ -108,22 +108,22 @@ export function fetchItems(options: { cursor?: string | null; query?: string } =
   return apiRequest(qs ? `/api/items?${qs}` : "/api/items", "GET");
 }
 
-export function createItem(): Promise<PageResult<MenuItem>> {
+export function createItem(): Promise<MenuItem> {
   return apiRequest("/api/items", "POST");
 }
 
-export function createSampleMenu(): Promise<PageResult<MenuItem>> {
+export function createSampleMenu(): Promise<MenuItem[]> {
   return apiRequest("/api/items/sample", "POST");
 }
 
 export function updateItem(
   id: string,
   patch: { name: string } | { price: number } | { category: string } | { available: boolean } | { imageStyle: ItemImageStyle },
-): Promise<PageResult<MenuItem>> {
+): Promise<MenuItem> {
   return apiRequest(`/api/items/${id}`, "PATCH", patch);
 }
 
-export function uploadItemImage(id: string, file: File): Promise<PageResult<MenuItem>> {
+export function uploadItemImage(id: string, file: File): Promise<MenuItem> {
   const body = new FormData();
   body.set("file", file);
   return apiRequest(`/api/items/${id}/image`, "POST", body);
@@ -139,11 +139,11 @@ export function deleteSignageSlide(screenId: string, slideId: string): Promise<{
   return apiRequest(`/api/screens/${screenId}/slides/${slideId}`, "DELETE");
 }
 
-export function deleteItemImage(id: string): Promise<PageResult<MenuItem>> {
+export function deleteItemImage(id: string): Promise<MenuItem> {
   return apiRequest(`/api/items/${id}/image`, "DELETE");
 }
 
-export function deleteItem(id: string): Promise<PageResult<MenuItem>> {
+export function deleteItem(id: string): Promise<{ id: string }> {
   return apiRequest(`/api/items/${id}`, "DELETE");
 }
 

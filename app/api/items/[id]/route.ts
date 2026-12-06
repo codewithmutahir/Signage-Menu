@@ -1,10 +1,8 @@
 import { apiOk, assertAllowedKeys, awaitInOrder, clientAddress, enforceRateLimit, readJsonObject, withRoute } from "@/lib/api/http";
 import { requireCategory, requireItemImageStyle, requireItemName, requirePrice, requireRouteId } from "@/lib/api/validation";
-import { deleteItem, listItems, saveItemPhotoStyle, updateItem } from "@/lib/data/catalog.server";
+import { deleteItem, readItem, saveItemPhotoStyle, updateItem } from "@/lib/data/catalog.server";
 import { DataError } from "@/lib/data/errors";
 import { requireEditor } from "@/lib/data/members";
-
-const FULL_PAGE = { limit: 1000, offset: 0 };
 
 export const PATCH = withRoute(async (request, context) => {
   await enforceRateLimit(`items:${clientAddress(request)}`, 300, 10 * 60 * 1000);
@@ -27,7 +25,7 @@ export const PATCH = withRoute(async (request, context) => {
     await saveItemPhotoStyle(supabase, organizationId, userId, itemId, requireItemImageStyle(body.imageStyle));
   } else throw new DataError(400, "The request has an unsupported field.");
   assertAllowedKeys(body, ["name", "price", "category", "available", "imageStyle"]);
-  return apiOk(await listItems(supabase, FULL_PAGE));
+  return apiOk(await readItem(supabase, organizationId, itemId));
 });
 
 export const DELETE = withRoute(async (request, context) => {
@@ -35,5 +33,5 @@ export const DELETE = withRoute(async (request, context) => {
   const itemId = await requireRouteId(context.params);
   const { supabase, membership } = await requireEditor();
   await deleteItem(supabase, membership.organizationId, itemId);
-  return apiOk(await listItems(supabase, FULL_PAGE));
+  return apiOk({ id: itemId });
 });

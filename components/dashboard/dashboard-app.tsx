@@ -7,7 +7,7 @@ import { AuthPanel } from "@/components/auth/auth-panel";
 import { OrganizationPanel } from "@/components/auth/organization-panel";
 import { DesignEditor, type DesignDraft } from "@/components/design/design-editor";
 import { ItemsView } from "@/components/items/items-view";
-import { useItemsLibrary } from "@/components/items/use-items-library";
+import { placeItem, useItemsLibrary } from "@/components/items/use-items-library";
 import { listCategories } from "@/lib/menu/categories";
 import { LocationsView } from "@/components/locations/locations-view";
 import { MediaView } from "@/components/media/media-view";
@@ -103,6 +103,8 @@ function useLatestList<T>(initial: T[]) {
     scope.startRequest();
     setItems(next);
   }, [scope]);
+  // Local edit after a save. Unlike replace, it keeps an in-flight load alive.
+  const update = useCallback((apply: (current: T[]) => T[]) => setItems(apply), []);
   const start = useCallback(() => scope.startRequest(), [scope]);
   const publish = useCallback((requestId: number, next: T[]) => {
     if (!scope.isRequest(requestId)) return false;
@@ -110,7 +112,7 @@ function useLatestList<T>(initial: T[]) {
     return true;
   }, [scope]);
   const isCurrent = useCallback((requestId: number) => scope.isRequest(requestId), [scope]);
-  return { items, replace, start, publish, isCurrent };
+  return { items, replace, update, start, publish, isCurrent };
 }
 
 export function DashboardApp({
@@ -128,12 +130,16 @@ export function DashboardApp({
   const [view, setView] = useState<WorkspaceView>("activity");
   const { items: screens, replace: commitScreens, start: startScreenLoad, publish: publishScreens, isCurrent: isCurrentScreenLoad } = useLatestList(initial.screens);
   // Full list (up to 1000) for screen, playlist and design pickers. The Items screen pages on its own.
-  const { items, replace: replaceItems } = useLatestList(initial.items);
+  const { items, replace: replaceItems, update: updateItems } = useLatestList(initial.items);
   const itemsLibrary = useItemsLibrary();
   const { ensureLoaded: ensureItemsLoaded } = itemsLibrary;
-  const commitItems = (next: MenuItem[]) => {
-    replaceItems(next);
-    itemsLibrary.patchFrom(next);
+  const applyItems = (changed: MenuItem[]) => {
+    updateItems((current) => changed.reduce((list, item) => placeItem(list, item, false), current));
+    itemsLibrary.applyItems(changed);
+  };
+  const removeItem = (id: string) => {
+    updateItems((current) => current.filter((item) => item.id !== id));
+    itemsLibrary.removeItem(id);
   };
   const { items: templates, replace: commitTemplates } = useLatestList(initial.templates);
   const {
@@ -423,7 +429,7 @@ export function DashboardApp({
     }
     setSession({ status: "signed-out" });
     commitScreens([]);
-    commitItems([]);
+    replaceItems([]);
     commitTemplates([]);
     commitPlaylists([]);
     setLocations([]);
@@ -500,28 +506,26 @@ export function DashboardApp({
             canEdit={ready.canEdit}
             onAdd={async () => {
               await run(async () => {
-                commitItems((await createItem()).items);
-                itemsLibrary.reload();
+                applyItems([await createItem()]);
               });
             }}
             onSample={async () => {
               await run(async () => {
-                commitItems((await createSampleMenu()).items);
-                itemsLibrary.reload();
+                applyItems(await createSampleMenu());
               });
             }}
-            onName={(id, name) => { void run(async () => { commitItems((await updateItem(id, { name })).items); flash("Saved"); }); }}
-            onPrice={(id, price) => { void run(async () => { commitItems((await updateItem(id, { price })).items); flash("Saved"); }); }}
-            onCategory={(id, category) => { void run(async () => { commitItems((await updateItem(id, { category })).items); flash("Saved"); }); }}
+            onName={(id, name) => { void run(async () => { applyItems([await updateItem(id, { name })]); flash("Saved"); }); }}
+            onPrice={(id, price) => { void run(async () => { applyItems([await updateItem(id, { price })]); flash("Saved"); }); }}
+            onCategory={(id, category) => { void run(async () => { applyItems([await updateItem(id, { category })]); flash("Saved"); }); }}
             onAvailability={(item) => {
               void run(async () => {
-                commitItems((await updateItem(item.id, { available: !item.available })).items);
+                applyItems([await updateItem(item.id, { available: !item.available })]);
                 invalidateActivity();
               });
             }}
             onUploadImage={async (id, file) => {
               const ok = await run(async () => {
-                commitItems((await uploadItemImage(id, file)).items);
+                applyItems([await uploadItemImage(id, file)]);
                 flash("Photo saved");
               });
               if (!ok) throw new Error("Could not save the photo.");
@@ -532,12 +536,11 @@ export function DashboardApp({
               });
               if (!ok) throw new Error("Could not upload the image.");
             }}
-            onImageStyle={async (id, style) => { await run(async () => { commitItems((await updateItem(id, { imageStyle: style })).items); flash("Saved"); }); }}
-            onRemoveImage={async (id) => { await run(async () => { commitItems((await deleteItemImage(id)).items); flash("Photo removed"); }); }}
+            onImageStyle={async (id, style) => { await run(async () => { applyItems([await updateItem(id, { imageStyle: style })]); flash("Saved"); }); }}
+            onRemoveImage={async (id) => { await run(async () => { applyItems([await deleteItemImage(id)]); flash("Photo removed"); }); }}
             onDelete={async (id) => {
               await run(async () => {
-                commitItems((await deleteItem(id)).items);
-                itemsLibrary.reload();
+                removeItem((await deleteItem(id)).id);
               });
             }}
             onInvalid={flash}

@@ -284,16 +284,48 @@ async function firstItemCategory(supabase: SupabaseClient): Promise<string> {
   return "Mains";
 }
 
-export async function createItem(supabase: SupabaseClient, organizationId: string): Promise<void> {
-  const category = await firstItemCategory(supabase);
-  const { error } = await supabase.from("items").insert({ org_id: organizationId, name: "New item", price: 0, category });
-  throwDatabaseError(error, "Could not add an item.");
+/** One item with its photo, so mutation routes can return the saved row. */
+export async function readItem(supabase: SupabaseClient, organizationId: string, itemId: string): Promise<MenuItem> {
+  const { data, error } = await supabase
+    .from("items")
+    .select("id, name, price, category, available")
+    .eq("id", itemId)
+    .eq("org_id", organizationId)
+    .maybeSingle();
+  throwDatabaseError(error, "Could not load the item.");
+  const item = parseItem(data);
+  if (!item) throw new DataError(404, "Item not found.");
+  const image = (await readItemImages(supabase, [item.id])).get(item.id);
+  return image ? { ...item, image } : item;
 }
 
-export async function createSampleMenu(supabase: SupabaseClient, organizationId: string, userId: string, rows: readonly { name: string; price: number; category: string }[]): Promise<void> {
-  const { error } = await supabase.from("items").insert(rows.map((row) => ({ org_id: organizationId, ...row })));
+export async function createItem(supabase: SupabaseClient, organizationId: string): Promise<MenuItem> {
+  const category = await firstItemCategory(supabase);
+  const { data, error } = await supabase
+    .from("items")
+    .insert({ org_id: organizationId, name: "New item", price: 0, category })
+    .select("id, name, price, category, available")
+    .single();
+  throwDatabaseError(error, "Could not add an item.");
+  const item = parseItem(data);
+  if (!item) throw new DataError(500, "Could not add an item.");
+  return item;
+}
+
+export async function createSampleMenu(
+  supabase: SupabaseClient,
+  organizationId: string,
+  userId: string,
+  rows: readonly { name: string; price: number; category: string }[],
+): Promise<MenuItem[]> {
+  const { data, error } = await supabase
+    .from("items")
+    .insert(rows.map((row) => ({ org_id: organizationId, ...row })))
+    .select("id, name, price, category, available");
   throwDatabaseError(error, "Could not add the sample menu.");
   await recordActivity(supabase, organizationId, userId, "Added a sample menu");
+  // New rows have no photo yet, so there is nothing to attach.
+  return parseRows(data, parseItem);
 }
 
 export async function updateItem(

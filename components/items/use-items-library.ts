@@ -23,15 +23,37 @@ export type ItemsLibrary = {
   setQuery: (text: string) => void;
   loadMore: () => void;
   retry: () => void;
-  /** Fetch the first page again, e.g. after an add or delete changed which rows exist. */
-  reload: () => void;
-  /** Copy fresh field values from a full list into the loaded rows. Does not add or drop rows. */
-  patchFrom: (fresh: MenuItem[]) => void;
+  /** Apply rows the server just saved. Adds, replaces or drops each row without refetching. */
+  applyItems: (changed: MenuItem[]) => void;
+  removeItem: (id: string) => void;
 };
 
 function mergeById(current: MenuItem[], next: MenuItem[]): MenuItem[] {
   const seen = new Set(current.map((item) => item.id));
   return [...current, ...next.filter((item) => !seen.has(item.id))];
+}
+
+/** Same order the server uses: category, then name. */
+export function compareItems(a: MenuItem, b: MenuItem): number {
+  return a.category.localeCompare(b.category) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+/**
+ * Put one row in its sorted place, replacing any older copy. When more pages exist and the row
+ * sorts after the last loaded row, drop it here: the next page brings it in order.
+ */
+export function placeItem(list: MenuItem[], item: MenuItem, hasMore: boolean): MenuItem[] {
+  const rest = list.filter((row) => row.id !== item.id);
+  const last = rest[rest.length - 1];
+  if (hasMore && last && compareItems(item, last) > 0) return rest;
+  const at = rest.findIndex((row) => compareItems(item, row) < 0);
+  return at === -1 ? [...rest, item] : [...rest.slice(0, at), item, ...rest.slice(at)];
+}
+
+/** Same rule as the server search: case-insensitive match on name or category. */
+export function matchesItemQuery(item: MenuItem, lowerQuery: string): boolean {
+  if (!lowerQuery) return true;
+  return item.name.toLowerCase().includes(lowerQuery) || item.category.toLowerCase().includes(lowerQuery);
 }
 
 function messageFor(error: unknown): string {
@@ -140,14 +162,20 @@ export function useItemsLibrary(): ItemsLibrary {
     void loadFirst(queryRef.current);
   }, [loadFirst, loadMore, moreFailed]);
 
-  const reload = useCallback(() => {
+  const applyItems = useCallback((changed: MenuItem[]) => {
     if (statusRef.current === "idle") return;
-    void loadFirst(queryRef.current);
-  }, [loadFirst]);
+    const lowerQuery = queryRef.current.toLowerCase();
+    const hasMore = cursorRef.current !== null;
+    setItems((current) =>
+      changed.reduce(
+        (list, item) => (matchesItemQuery(item, lowerQuery) ? placeItem(list, item, hasMore) : list.filter((row) => row.id !== item.id)),
+        current,
+      ),
+    );
+  }, []);
 
-  const patchFrom = useCallback((fresh: MenuItem[]) => {
-    const byId = new Map(fresh.map((item) => [item.id, item]));
-    setItems((current) => current.map((item) => byId.get(item.id) ?? item));
+  const removeItem = useCallback((id: string) => {
+    setItems((current) => current.filter((item) => item.id !== id));
   }, []);
 
   useEffect(() => {
@@ -168,9 +196,9 @@ export function useItemsLibrary(): ItemsLibrary {
       setQuery,
       loadMore: () => void loadMore(),
       retry,
-      reload,
-      patchFrom,
+      applyItems,
+      removeItem,
     }),
-    [items, query, status, isLoadingMore, error, nextCursor, ensureLoaded, setQuery, loadMore, retry, reload, patchFrom],
+    [items, query, status, isLoadingMore, error, nextCursor, ensureLoaded, setQuery, loadMore, retry, applyItems, removeItem],
   );
 }
