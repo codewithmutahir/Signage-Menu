@@ -13,13 +13,17 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+// Simple cap so a huge org cannot make one GET return unbounded rows.
+const TEAM_LIST_LIMIT = 100;
+
 export async function listTeamMembers(supabase: SupabaseClient, organizationId: string): Promise<TeamMemberRecord[]> {
   const withScope = await supabase
     .from("memberships")
     .select("user_id, role, location_scope")
-    .eq("org_id", organizationId);
+    .eq("org_id", organizationId)
+    .limit(TEAM_LIST_LIMIT);
   const result = withScope.error
-    ? await supabase.from("memberships").select("user_id, role").eq("org_id", organizationId)
+    ? await supabase.from("memberships").select("user_id, role").eq("org_id", organizationId).limit(TEAM_LIST_LIMIT)
     : withScope;
   throwDatabaseError(result.error, "Could not load team members.");
 
@@ -47,7 +51,8 @@ export async function listTeamInvites(supabase: SupabaseClient, organizationId: 
     .from("team_invites")
     .select("id, email, role, location_scope, expires_at")
     .eq("org_id", organizationId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .limit(TEAM_LIST_LIMIT);
   if (error) return [];
   return (Array.isArray(data) ? data : []).flatMap((row) => {
     if (!row || typeof row.id !== "string" || typeof row.email !== "string") return [];
