@@ -4,7 +4,9 @@ import type {
   ItemImageStyle,
   LocationRecord,
   MediaAssetRecord,
-  MediaLibraryPayload,
+  MediaDeletePayload,
+  MediaPagePayload,
+  MediaUploadPayload,
   MenuItem,
   OrgAlertSettings,
   PlayerContent,
@@ -218,21 +220,25 @@ export function deleteLocation(id: string): Promise<LocationRecord[]> {
   return apiRequest(`/api/locations/${id}`, "DELETE");
 }
 
-export function fetchMedia(): Promise<MediaLibraryPayload> {
-  return apiRequest("/api/media", "GET");
+export function fetchMedia(options: { cursor?: string | null; query?: string } = {}): Promise<MediaPagePayload> {
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.query) params.set("q", options.query);
+  const qs = params.toString();
+  return apiRequest(qs ? `/api/media?${qs}` : "/api/media", "GET");
 }
 
-export function uploadMedia(file: File): Promise<MediaLibraryPayload> {
+export function uploadMedia(file: File): Promise<MediaUploadPayload> {
   const body = new FormData();
   body.set("file", file);
   return apiRequest("/api/media", "POST", body);
 }
 
-export function deleteMedia(id: string): Promise<MediaLibraryPayload> {
+export function deleteMedia(id: string): Promise<MediaDeletePayload> {
   return apiRequest(`/api/media?id=${encodeURIComponent(id)}`, "DELETE");
 }
 
-export function deleteMediaMany(ids: string[]): Promise<MediaLibraryPayload> {
+export function deleteMediaMany(ids: string[]): Promise<MediaDeletePayload> {
   const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length === 1) return deleteMedia(uniqueIds[0]!);
   return apiRequest(`/api/media?ids=${uniqueIds.map(encodeURIComponent).join(",")}`, "DELETE");

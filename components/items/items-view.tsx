@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 
 import { ItemPhoto } from "@/components/board/item-photo";
 import { fileFromMediaAsset, MediaPickerModal } from "@/components/media/media-picker-modal";
+import type { MediaLibrary } from "@/components/media/use-media-library";
 import { ActionButton } from "@/components/ui/action-button";
 import { listCategories } from "@/lib/menu/categories";
 import { MAX_ITEM_IMAGE_BYTES } from "@/lib/menu/item-image";
@@ -12,6 +13,7 @@ import type { ItemImageStyle, MediaAssetRecord, MenuItem } from "@/lib/menu/type
 type ItemsViewProps = {
   items: MenuItem[];
   media: MediaAssetRecord[];
+  library: MediaLibrary;
   canEdit: boolean;
   onAdd: () => Promise<void>;
   onSample: () => Promise<void>;
@@ -75,6 +77,7 @@ export function ItemsView(props: ItemsViewProps) {
 function ItemRow({
   item,
   media,
+  library,
   canEdit,
   onName,
   onPrice,
@@ -147,6 +150,7 @@ function ItemRow({
       key={item.image ? `${item.image.src}:${item.image.updatedAt}` : "none"}
       item={item}
       media={media}
+      library={library}
       canEdit={canEdit}
       onUploadImage={onUploadImage}
       onUploadMedia={onUploadMedia}
@@ -161,6 +165,7 @@ function ItemRow({
 function ItemImageEditor({
   item,
   media,
+  library,
   canEdit,
   onUploadImage,
   onUploadMedia,
@@ -170,6 +175,7 @@ function ItemImageEditor({
 }: {
   item: MenuItem;
   media: MediaAssetRecord[];
+  library: MediaLibrary;
   canEdit: boolean;
   onUploadImage: (id: string, file: File) => Promise<void>;
   onUploadMedia: (file: File) => Promise<void>;
@@ -229,6 +235,7 @@ function ItemImageEditor({
         <MediaPickerModal
           open={isPickerOpen}
           media={media}
+          library={library}
           canUpload={canEdit && !isUploading}
           title={image ? "Replace photo" : "Add photo"}
           description="Choose an image from your media library, or upload a new one."

@@ -4,6 +4,7 @@ import { cloneElement, useEffect, useId, useRef, useState, useSyncExternalStore,
 
 import { MenuBoard } from "@/components/board/menu-board";
 import { MediaPickerModal } from "@/components/media/media-picker-modal";
+import type { MediaLibrary } from "@/components/media/use-media-library";
 import { ActionButton } from "@/components/ui/action-button";
 import { listCategories, resolveCategory } from "@/lib/menu/categories";
 import { PRESETS, THEMES, changeZoneType, cloneZones, zoneColors } from "@/lib/menu/design";
@@ -28,6 +29,7 @@ type DesignEditorProps = {
   locations: LocationRecord[];
   isLocationsLoading: boolean;
   media: MediaAssetRecord[];
+  library: MediaLibrary;
   canEdit: boolean;
   onBack: () => void;
   onSave: () => Promise<void>;
@@ -61,6 +63,7 @@ export function DesignEditor({
   locations,
   isLocationsLoading,
   media,
+  library,
   canEdit,
   onBack,
   onSave,
@@ -308,6 +311,7 @@ export function DesignEditor({
             categories={categories}
             items={items}
             media={media}
+            library={library}
             canEdit={canEdit}
             onChange={updateZone}
             onUploadMedia={onUploadMedia}
@@ -380,6 +384,7 @@ function ZoneFields({
   categories,
   items,
   media,
+  library,
   canEdit,
   onChange,
   onUploadMedia,
@@ -389,6 +394,7 @@ function ZoneFields({
   categories: string[];
   items: MenuItem[];
   media: MediaAssetRecord[];
+  library: MediaLibrary;
   canEdit: boolean;
   onChange: (zone: Zone) => void;
   onUploadMedia: (file: File) => Promise<void>;
@@ -401,6 +407,7 @@ function ZoneFields({
         zone={zone}
         canEdit={canEdit}
         media={media}
+        library={library}
         onChange={onChange}
         onUploadMedia={onUploadMedia}
         onInvalid={onInvalid}
@@ -435,6 +442,7 @@ function SlidesFields({
   zone,
   canEdit,
   media,
+  library,
   onChange,
   onUploadMedia,
   onInvalid,
@@ -442,6 +450,7 @@ function SlidesFields({
   zone: SlidesZone;
   canEdit: boolean;
   media: MediaAssetRecord[];
+  library: MediaLibrary;
   onChange: (zone: Zone) => void;
   onUploadMedia: (file: File) => Promise<void>;
   onInvalid: (message: string) => void;
@@ -486,6 +495,7 @@ function SlidesFields({
         <MediaPickerModal
           open={isPickerOpen}
           media={media}
+          library={library}
           canUpload={canEdit && !atLimit}
           title="Slideshow images"
           description="Pick from your media library, or upload new images."

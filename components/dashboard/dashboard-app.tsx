@@ -9,6 +9,7 @@ import { DesignEditor, type DesignDraft } from "@/components/design/design-edito
 import { ItemsView } from "@/components/items/items-view";
 import { LocationsView } from "@/components/locations/locations-view";
 import { MediaView } from "@/components/media/media-view";
+import { useMediaLibrary } from "@/components/media/use-media-library";
 import { PlaylistsView } from "@/components/playlists/playlists-view";
 import { ScheduleView } from "@/components/schedule/schedule-view";
 import { ScreensView } from "@/components/screens/screens-view";
@@ -32,7 +33,6 @@ import {
   deleteTemplate,
   fetchActivity,
   fetchLocations,
-  fetchMedia,
   fetchPlaylists,
   fetchScreenSchedule,
   fetchScreens,
@@ -64,8 +64,7 @@ import { parseSlideSrc, slideSources } from "@/lib/menu/signage";
 import type {
   ActivityDashboard,
   LocationRecord,
-  MediaAssetRecord,
-  MediaStorageUsage,
+  MediaUploadPayload,
   MenuItem,
   OrgAlertSettings,
   PlaylistRecord,
@@ -136,8 +135,9 @@ export function DashboardApp({
   } = useLatestList<PlaylistRecord>([]);
   const [locations, setLocations] = useState<LocationRecord[]>([]);
   const [isLocationsLoading, setIsLocationsLoading] = useState(false);
-  const [media, setMedia] = useState<MediaAssetRecord[]>([]);
-  const [mediaStorage, setMediaStorage] = useState<MediaStorageUsage | null>(null);
+  const mediaLibrary = useMediaLibrary();
+  const media = mediaLibrary.items;
+  const mediaStorage = mediaLibrary.storage;
   const [teamMembers, setTeamMembers] = useState<TeamMemberRecord[]>([]);
   const [teamInvites, setTeamInvites] = useState<TeamInviteRecord[]>([]);
   const [activity, setActivity] = useState<ActivityDashboard | null>(null);
@@ -153,7 +153,6 @@ export function DashboardApp({
   const alertSettingsBusy = useRef(false);
   const [locationsGate] = useState(() => createResourceGate());
   const [playlistsGate] = useState(() => createResourceGate());
-  const [mediaGate] = useState(() => createResourceGate());
   const [teamGate] = useState(() => createResourceGate());
   const [activityGate] = useState(() => createTtlResourceGate(ACTIVITY_CACHE_TTL_MS));
   const [schedulesGate] = useState(() => createKeyedResourceGate());
@@ -306,20 +305,17 @@ export function DashboardApp({
     }
   }, [handleError, locationsGate]);
 
-  const applyMediaLibrary = useCallback((payload: { assets: MediaAssetRecord[]; storage: MediaStorageUsage }) => {
-    setMedia(payload.assets);
-    setMediaStorage(payload.storage);
-    mediaGate.markLoaded();
-  }, [mediaGate]);
+  const { ensureLoaded: ensureMediaLoaded, applyStorage: applyMediaStorage, prependUploaded, removeIds: removeMediaIds, reset: resetMedia } = mediaLibrary;
 
-  const loadMedia = useCallback(async (options?: { force?: boolean }) => {
-    if (!mediaGate.shouldLoad(options?.force)) return;
-    try {
-      applyMediaLibrary(await fetchMedia());
-    } catch (error) {
-      await handleError(error);
-    }
-  }, [applyMediaLibrary, handleError, mediaGate]);
+  const applyUploadedMedia = useCallback((payload: MediaUploadPayload) => {
+    const newest = payload.assets[0];
+    if (newest) prependUploaded(newest);
+    applyMediaStorage(payload.storage);
+  }, [applyMediaStorage, prependUploaded]);
+
+  const loadMedia = useCallback(() => {
+    ensureMediaLoaded();
+  }, [ensureMediaLoaded]);
 
   const loadTeam = useCallback(async (options?: { force?: boolean }) => {
     if (!teamGate.shouldLoad(options?.force)) return;
@@ -420,15 +416,13 @@ export function DashboardApp({
     commitTemplates([]);
     commitPlaylists([]);
     setLocations([]);
-    setMedia([]);
-    setMediaStorage(null);
+    resetMedia();
     setTeamMembers([]);
     setTeamInvites([]);
     setActivity(null);
     setRulesByScreen({});
     locationsGate.invalidate();
     playlistsGate.invalidate();
-    mediaGate.invalidate();
     teamGate.invalidate();
     activityGate.invalidate();
     schedulesGate.invalidate();
@@ -489,6 +483,7 @@ export function DashboardApp({
           <ItemsView
             items={items}
             media={media}
+            library={mediaLibrary}
             canEdit={ready.canEdit}
             onAdd={async () => { await run(async () => commitItems((await createItem()).items)); }}
             onSample={async () => { await run(async () => commitItems((await createSampleMenu()).items)); }}
@@ -510,7 +505,7 @@ export function DashboardApp({
             }}
             onUploadMedia={async (file) => {
               const ok = await run(async () => {
-                applyMediaLibrary(await uploadMedia(file));
+                applyUploadedMedia(await uploadMedia(file));
               });
               if (!ok) throw new Error("Could not upload the image.");
             }}
@@ -712,17 +707,22 @@ export function DashboardApp({
         {view === "media" ? (
           <MediaView
             media={media}
+            library={mediaLibrary}
             storage={mediaStorage}
             canEdit={ready.canEdit}
             onUploadFile={async (file) => {
               const ok = await run(async () => {
-                applyMediaLibrary(await uploadMedia(file));
+                applyUploadedMedia(await uploadMedia(file));
               });
               if (ok) flash("Uploaded");
             }}
             onDelete={async (ids) => {
               const ok = await run(async () => {
-                applyMediaLibrary(await deleteMediaMany(ids));
+                {
+                  const payload = await deleteMediaMany(ids);
+                  removeMediaIds(payload.ids);
+                  applyMediaStorage(payload.storage);
+                }
               });
               if (ok) flash(ids.length === 1 ? "Removed" : `Removed ${ids.length} images`);
             }}
@@ -737,6 +737,7 @@ export function DashboardApp({
             locations={locations}
             isLocationsLoading={isLocationsLoading}
             media={media}
+            library={mediaLibrary}
             canEdit={ready.canEdit}
             onBack={() => leaveTo("screens")}
             onSave={async () => {
@@ -805,7 +806,7 @@ export function DashboardApp({
             }}
             onUploadMedia={async (file) => {
               const ok = await run(async () => {
-                applyMediaLibrary(await uploadMedia(file));
+                applyUploadedMedia(await uploadMedia(file));
               });
               if (!ok) throw new Error("Could not upload the image.");
             }}

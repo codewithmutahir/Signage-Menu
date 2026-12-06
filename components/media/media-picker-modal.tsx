@@ -3,10 +3,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import type { MediaAssetRecord } from "@/lib/menu/types";
+import type { MediaLibrary } from "@/components/media/use-media-library";
 
 export type MediaPickerModalProps = {
   open: boolean;
   media: MediaAssetRecord[];
+  library: MediaLibrary;
   canUpload: boolean;
   title?: string;
   description?: string;
@@ -26,6 +28,7 @@ function displayNameFor(file: File): string {
 export function MediaPickerModal({
   open,
   media,
+  library,
   canUpload,
   title = "Choose images",
   description = "Pick from your library, or upload new images.",
@@ -185,7 +188,27 @@ export function MediaPickerModal({
           ) : null}
         </div>
 
-        <div className="media-picker-grid" aria-busy={isBusy || undefined}>
+        <div style={{ margin: "0 0 10px" }}>
+          <input
+            type="search"
+            value={library.query}
+            placeholder="Search images by name"
+            aria-label="Search images by name"
+            onChange={(event) => library.setQuery(event.target.value)}
+            style={{ maxWidth: 260 }}
+          />
+        </div>
+
+        {library.status === "error" && media.length === 0 ? (
+          <div role="alert" className="mut media-picker-empty">
+            <span>{library.error ?? "Could not load the media library."}</span>{" "}
+            <button className="btn alt" type="button" onClick={library.retry}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        <div className="media-picker-grid" aria-busy={isBusy || library.isLoadingMore || undefined}>
           {pendingNames.map((name, index) => (
             <figure key={`pending-${name}-${index}`} className="media-picker-card is-pending" aria-label={`Uploading ${name}`}>
               <span className="sk-thumb" />
@@ -194,8 +217,10 @@ export function MediaPickerModal({
               </figcaption>
             </figure>
           ))}
-          {media.length === 0 && pendingNames.length === 0 ? (
-            <p className="mut media-picker-empty">No images yet. Upload one to get started.</p>
+          {media.length === 0 && pendingNames.length === 0 && library.status === "ready" ? (
+            <p className="mut media-picker-empty">
+              {library.query.trim() ? "No images match that search." : "No images yet. Upload one to get started."}
+            </p>
           ) : null}
           {media.map((asset) => {
             const isSelected = selectedIds.includes(asset.id);
@@ -235,6 +260,28 @@ export function MediaPickerModal({
             );
           })}
         </div>
+
+        {library.error && library.status === "ready" ? (
+          <div role="alert" className="mut" style={{ display: "flex", gap: 12, alignItems: "center" }}>
+            <span>{library.error}</span>
+            <button className="btn alt" type="button" onClick={library.retry}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        {library.hasMore ? (
+          <div style={{ textAlign: "center", margin: "8px 0" }}>
+            <button
+              type="button"
+              className={library.isLoadingMore ? "btn alt busy" : "btn alt"}
+              aria-busy={library.isLoadingMore || undefined}
+              onClick={library.loadMore}
+            >
+              {library.isLoadingMore ? "Loading…" : "Load more"}
+            </button>
+          </div>
+        ) : null}
 
         <div className="modal-actions">
           <button type="button" className="btn alt" disabled={isBusy} onClick={onClose}>

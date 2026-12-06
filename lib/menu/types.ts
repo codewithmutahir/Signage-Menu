@@ -134,8 +134,22 @@ export type MediaStorageUsage = {
   remainingBytes: number;
 };
 
-export type MediaLibraryPayload = {
+/** POST /api/media: only the newly added asset(s), plus fresh storage usage. */
+export type MediaUploadPayload = {
   assets: MediaAssetRecord[];
+  storage: MediaStorageUsage;
+};
+
+/** DELETE /api/media: ids that were actually removed, plus fresh storage usage. */
+export type MediaDeletePayload = {
+  ids: string[];
+  storage: MediaStorageUsage;
+};
+
+/** One page of the media library (GET /api/media). */
+export type MediaPagePayload = {
+  items: MediaAssetRecord[];
+  nextCursor: string | null;
   storage: MediaStorageUsage;
 };
 

@@ -8,10 +8,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { DataError, throwDatabaseError } from "@/lib/data/errors";
 import { recordActivity } from "@/lib/data/activity.server";
 import {
+  encodeMediaCursor,
+  escapeLikePattern,
   MEDIA_MAX_FILE_BYTES,
   MEDIA_STORAGE_LIMIT_BYTES,
   normalizeMediaDeleteIds,
   parseMediaAsset,
+  type MediaPageQuery,
 } from "@/lib/media/storage";
 import { publicUrlForObject, removeOrgObjects, uploadOrgObject } from "@/lib/storage/objects.server";
 import { mediaObjectPath } from "@/lib/storage/paths";
@@ -21,7 +24,7 @@ import {
   trackOrgStorageObject,
   untrackOrgStorageObjects,
 } from "@/lib/storage/quota.server";
-import type { MediaAssetRecord, MediaLibraryPayload } from "@/lib/menu/types";
+import type { MediaAssetRecord, MediaDeletePayload, MediaPagePayload, MediaUploadPayload } from "@/lib/menu/types";
 
 export { MEDIA_MAX_FILE_BYTES, MEDIA_STORAGE_LIMIT_BYTES };
 
@@ -35,35 +38,47 @@ function toAsset(supabase: SupabaseClient, row: unknown): MediaAssetRecord | nul
   return { ...parsed, src };
 }
 
-async function mediaLibraryPayload(
+/** One keyset page, newest first. Fetches limit + 1 rows to know whether another page exists. */
+export async function getMediaPage(
   supabase: SupabaseClient,
   organizationId: string,
-): Promise<MediaLibraryPayload> {
-  const assets = await listMedia(supabase, organizationId);
+  page: MediaPageQuery,
+): Promise<MediaPagePayload> {
+  let request = supabase
+    .from("media_assets")
+    .select("id, name, path, byte_size, created_at")
+    .eq("org_id", organizationId);
+  if (page.query) {
+    request = request.ilike("name", `%${escapeLikePattern(page.query)}%`);
+  }
+  if (page.cursor) {
+    // Raw timestamp text from the cursor (validated in decodeMediaCursor) keeps microseconds.
+    const { createdAt, id } = page.cursor;
+    request = request.or(`created_at.lt.${createdAt},and(created_at.eq.${createdAt},id.lt.${id})`);
+  }
+  const { data, error } = await request
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(page.limit + 1);
+  throwDatabaseError(error, "Could not load the media library.");
+
+  const rows = Array.isArray(data) ? data : [];
+  const hasMore = rows.length > page.limit;
+  const pageRows = hasMore ? rows.slice(0, page.limit) : rows;
+  const last = pageRows[pageRows.length - 1] as { id?: unknown; created_at?: unknown } | undefined;
+  const nextCursor =
+    hasMore && last && typeof last.id === "string" && typeof last.created_at === "string"
+      ? encodeMediaCursor({ createdAt: last.created_at, id: last.id })
+      : null;
+
   return {
-    assets,
+    items: pageRows.flatMap((row) => {
+      const parsed = toAsset(supabase, row);
+      return parsed ? [parsed] : [];
+    }),
+    nextCursor,
     storage: await getOrgStorageUsage(supabase, organizationId),
   };
-}
-
-export async function listMedia(supabase: SupabaseClient, organizationId: string): Promise<MediaAssetRecord[]> {
-  const { data, error } = await supabase
-    .from("media_assets")
-    .select("id, name, path, byte_size, created_at")     
-    .eq("org_id", organizationId)
-    .order("created_at", { ascending: false });
-  if (error) return [];
-  return (Array.isArray(data) ? data : []).flatMap((row) => {
-    const parsed = toAsset(supabase, row);
-    return parsed ? [parsed] : [];
-  });
-}
-
-export async function getMediaLibrary(
-  supabase: SupabaseClient,
-  organizationId: string,
-): Promise<MediaLibraryPayload> {
-  return mediaLibraryPayload(supabase, organizationId);
 }
 
 export async function uploadMedia(
@@ -71,7 +86,7 @@ export async function uploadMedia(
   organizationId: string,
   userId: string,
   file: File,
-): Promise<MediaLibraryPayload> {
+): Promise<MediaUploadPayload> {
   if (!file || file.size <= 0) throw new DataError(400, "Choose an image to upload.");
   if (file.size > MEDIA_MAX_FILE_BYTES) throw new DataError(400, "Images must be 8 MB or smaller.");
 
@@ -94,15 +109,21 @@ export async function uploadMedia(
   await uploadOrgObject(supabase, objectPath, optimized, "image/jpeg");
 
   const displayName = (file.name || "Image").replace(/\.[^.]+$/, "").slice(0, 120) || "Image";
-  const { error } = await supabase.from("media_assets").insert({
-    org_id: organizationId,
-    name: displayName,
-    path: objectPath,
-    byte_size: optimized.byteLength,
-  });
-  if (error) {
+  const { data: inserted, error } = await supabase
+    .from("media_assets")
+    .insert({
+      org_id: organizationId,
+      name: displayName,
+      path: objectPath,
+      byte_size: optimized.byteLength,
+    })
+    .select("id, name, path, byte_size, created_at")
+    .single();
+  const asset = inserted ? toAsset(supabase, inserted) : null;
+  if (error || !asset) {
     await removeOrgObjects(supabase, [objectPath]).catch(() => undefined);
     throwDatabaseError(error, "Could not save the media asset.");
+    throw new DataError(400, "Could not save the media asset.");
   }
 
   try {
@@ -114,7 +135,10 @@ export async function uploadMedia(
   }
 
   await recordActivity(supabase, organizationId, userId, `Uploaded media ${displayName}`);
-  return mediaLibraryPayload(supabase, organizationId);
+  return {
+    assets: [asset],
+    storage: await getOrgStorageUsage(supabase, organizationId),
+  };
 }
 
 export async function deleteMedia(
@@ -122,7 +146,7 @@ export async function deleteMedia(
   organizationId: string,
   userId: string,
   mediaId: string,
-): Promise<MediaLibraryPayload> {
+): Promise<MediaDeletePayload> {
   return deleteMediaMany(supabase, organizationId, userId, [mediaId]);
 }
 
@@ -131,7 +155,7 @@ export async function deleteMediaMany(
   organizationId: string,
   userId: string,
   mediaIds: string[],
-): Promise<MediaLibraryPayload> {
+): Promise<MediaDeletePayload> {
   const uniqueIds = normalizeMediaDeleteIds(mediaIds);
 
   const current = await supabase
@@ -170,5 +194,8 @@ export async function deleteMediaMany(
         : "media"
       : `${rows.length} images`;
   await recordActivity(supabase, organizationId, userId, `Removed media ${label}`);
-  return mediaLibraryPayload(supabase, organizationId);
+  return {
+    ids,
+    storage: await getOrgStorageUsage(supabase, organizationId),
+  };
 }

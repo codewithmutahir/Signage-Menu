@@ -1,9 +1,9 @@
 import { apiOk, clientAddress, enforceRateLimit, withRoute } from "@/lib/api/http";
 import { DataError } from "@/lib/data/errors";
-import { deleteMedia, deleteMediaMany, getMediaLibrary, uploadMedia } from "@/lib/data/media.server";
+import { deleteMedia, deleteMediaMany, getMediaPage, uploadMedia } from "@/lib/data/media.server";
 import { requireEditor, requireMember } from "@/lib/data/members";
 import { isUuid } from "@/lib/api/validation";
-import { parseMediaDeleteQuery } from "@/lib/media/storage";
+import { parseMediaDeleteQuery, parseMediaPageQuery } from "@/lib/media/storage";
 
 function requireMediaIds(url: URL): string[] {
   const ids = parseMediaDeleteQuery(url);
@@ -12,9 +12,10 @@ function requireMediaIds(url: URL): string[] {
   return ids;
 }
 
-export const GET = withRoute(async () => {
+export const GET = withRoute(async (request) => {
   const { supabase, membership } = await requireMember();
-  return apiOk(await getMediaLibrary(supabase, membership.organizationId));
+  const page = parseMediaPageQuery(new URL(request.url));
+  return apiOk(await getMediaPage(supabase, membership.organizationId, page));
 });
 
 export const POST = withRoute(async (request) => {

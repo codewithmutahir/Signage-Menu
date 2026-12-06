@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MediaAssetRecord, MediaStorageUsage } from "@/lib/menu/types";
+import type { MediaLibrary } from "@/components/media/use-media-library";
 
 type PendingUpload = {
   id: string;
@@ -12,6 +13,7 @@ type PendingUpload = {
 type MediaViewProps = {
   media: MediaAssetRecord[];
   storage: MediaStorageUsage | null;
+  library: MediaLibrary;
   canEdit: boolean;
   onUploadFile: (file: File) => Promise<void>;
   onDelete: (ids: string[]) => Promise<void>;
@@ -28,7 +30,7 @@ function displayNameFor(file: File): string {
   return (file.name || "Image").replace(/\.[^.]+$/, "").slice(0, 120) || "Image";
 }
 
-export function MediaView({ media, storage, canEdit, onUploadFile, onDelete }: MediaViewProps) {
+export function MediaView({ media, storage, library, canEdit, onUploadFile, onDelete }: MediaViewProps) {
   const [pending, setPending] = useState<PendingUpload[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [removingIds, setRemovingIds] = useState<string[]>([]);
@@ -42,7 +44,10 @@ export function MediaView({ media, storage, canEdit, onUploadFile, onDelete }: M
   const usedLabel = storage ? formatStorageLabel(storage.usedBytes) : null;
   const limitLabel = storage ? formatStorageLabel(storage.limitBytes) : null;
   const usedRatio = storage && storage.limitBytes > 0 ? Math.min(1, storage.usedBytes / storage.limitBytes) : 0;
-  const isEmpty = media.length === 0 && pending.length === 0;
+  const isEmpty = media.length === 0 && pending.length === 0 && library.status === "ready";
+  const isFirstLoad = media.length === 0 && library.status === "loading";
+  const showFirstError = media.length === 0 && library.status === "error";
+  const showMoreError = media.length > 0 && library.status === "ready" && library.error !== null;
   const mediaIds = useMemo(() => media.map((asset) => asset.id), [media]);
   const selectedCount = selectedIds.length;
   const allSelected = media.length > 0 && selectedCount === media.length;
@@ -166,6 +171,26 @@ export function MediaView({ media, storage, canEdit, onUploadFile, onDelete }: M
         </div>
       ) : null}
 
+      <div className="mg-toolbar">
+        <input
+          type="search"
+          value={library.query}
+          placeholder="Search images by name"
+          aria-label="Search images by name"
+          onChange={(event) => library.setQuery(event.target.value)}
+          style={{ maxWidth: 260 }}
+        />
+      </div>
+
+      {showFirstError ? (
+        <div role="alert" className="mut" style={{ display: "flex", gap: 12, alignItems: "center", margin: "8px 0" }}>
+          <span>{library.error ?? "Could not load the media library."}</span>
+          <button className="btn alt" type="button" onClick={library.retry}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+
       {canEdit && media.length > 0 ? (
         <div className="mg-toolbar">
           <label className="mg-select-all">
@@ -201,8 +226,11 @@ export function MediaView({ media, storage, canEdit, onUploadFile, onDelete }: M
         </div>
       ) : null}
 
-      <div className="mg" aria-busy={isBusy}>
-        {isEmpty ? <p className="mut">No images yet.</p> : null}
+      <div className="mg" aria-busy={isBusy || isFirstLoad || library.isLoadingMore || undefined}>
+        {isFirstLoad ? <p className="mut">Loading images…</p> : null}
+        {isEmpty ? (
+          <p className="mut">{library.query.trim() ? "No images match that search." : "No images yet."}</p>
+        ) : null}
         {pending.map((item) => (
           <figure key={item.id} aria-label={`Uploading ${item.name}`}>
             <span className="sk-thumb" />
@@ -260,6 +288,29 @@ export function MediaView({ media, storage, canEdit, onUploadFile, onDelete }: M
           );
         })}
       </div>
+
+      {showMoreError ? (
+        <div role="alert" className="mut" style={{ display: "flex", gap: 12, alignItems: "center", margin: "12px 0" }}>
+          <span>{library.error}</span>
+          <button className="btn alt" type="button" onClick={library.retry}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {library.hasMore ? (
+        <div style={{ margin: "16px 0", textAlign: "center" }}>
+          <button
+            className={library.isLoadingMore ? "btn alt busy" : "btn alt"}
+            type="button"
+            aria-busy={library.isLoadingMore || undefined}
+            onClick={library.loadMore}
+          >
+            {library.isLoadingMore ? <span className="btn-spinner" aria-hidden /> : null}
+            {library.isLoadingMore ? "Loading…" : "Load more"}
+          </button>
+        </div>
+      ) : null}
     </>
   );
 }
