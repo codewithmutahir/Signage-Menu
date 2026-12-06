@@ -2,16 +2,19 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { locationScopeAllows } from "@/lib/auth/roles";
 import type { PageQuery } from "@/lib/api/http";
 import { throwDatabaseError } from "@/lib/data/errors";
-import { listItems, listScreens } from "@/lib/data/catalog.server";
+import { listScreens } from "@/lib/data/catalog.server";
 import { listPlaylists } from "@/lib/data/playlists.server";
 import { listScheduleForOrg } from "@/lib/data/schedule.server";
-import { screenPresence } from "@/lib/menu/format";
+import { ONLINE_WINDOW_MS, screenPresence } from "@/lib/menu/format";
 import { nowPlayingName } from "@/lib/menu/schedule";
 import type { ActivityDashboard, OrgAlertSettings } from "@/lib/menu/types";
 
 const FULL_PAGE: PageQuery = { limit: 1000, offset: 0 };
+
+type ActivityStats = ActivityDashboard["stats"];
 
 export async function loadOrgSettings(supabase: SupabaseClient, organizationId: string): Promise<OrgAlertSettings> {
   const { data, error } = await supabase
@@ -44,29 +47,95 @@ export async function saveOrgSettings(
   return settings;
 }
 
-export async function loadActivityDashboard(supabase: SupabaseClient, organizationId: string): Promise<ActivityDashboard> {
-  const [screensPage, itemsPage, playlists, schedules, settings] = await Promise.all([
+// Head-only counts in SQL. The scope filter mirrors locationScopeAllows():
+// blank or "all" means every screen.
+async function countScreenStats(
+  supabase: SupabaseClient,
+  locationScope: string,
+  now: number,
+): Promise<ActivityStats | null> {
+  const scope = locationScope.trim();
+  const cutoff = new Date(now - ONLINE_WINDOW_MS).toISOString();
+  const scopedScreens = () => {
+    const query = supabase.from("screens").select("id", { count: "exact", head: true });
+    return scope && scope !== "all" ? query.eq("place", scope) : query;
+  };
+  const [total, online, offline, notPaired] = await Promise.all([
+    scopedScreens(),
+    scopedScreens().gt("last_seen", cutoff),
+    scopedScreens().lte("last_seen", cutoff),
+    scopedScreens().is("last_seen", null),
+  ]);
+  const failed = [total, online, offline, notPaired].find((result) => result.error);
+  if (failed?.error) {
+    console.error("Activity stats count failed", failed.error);
+    return null;
+  }
+  return {
+    screens: total.count ?? 0,
+    online: online.count ?? 0,
+    offline: offline.count ?? 0,
+    notPaired: notPaired.count ?? 0,
+  };
+}
+
+// Fallback when the count query fails: derive the same numbers from the list.
+function statsFromScreens(screens: ActivityDashboard["screens"]): ActivityStats {
+  return {
+    screens: screens.length,
+    online: screens.filter((screen) => screen.status === "on").length,
+    offline: screens.filter((screen) => screen.status === "off").length,
+    notPaired: screens.filter((screen) => screen.status === "np").length,
+  };
+}
+
+async function loadSoldItemNames(supabase: SupabaseClient, organizationId: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from("items")
+    .select("name")
+    .eq("org_id", organizationId)
+    .eq("available", false)
+    .limit(FULL_PAGE.limit);
+  throwDatabaseError(error, "Could not load menu items.");
+  return (Array.isArray(data) ? data : []).flatMap((row) => (typeof row.name === "string" ? [row.name] : []));
+}
+
+export async function loadActivityDashboard(
+  supabase: SupabaseClient,
+  organizationId: string,
+  locationScope: string,
+): Promise<ActivityDashboard> {
+  const now = Date.now();
+  const [screensPage, soldNames, playlists, schedules, settings, countedStats, logResult] = await Promise.all([
     listScreens(supabase, FULL_PAGE),
-    listItems(supabase, FULL_PAGE),
+    loadSoldItemNames(supabase, organizationId),
     listPlaylists(supabase, organizationId).catch(() => []),
     listScheduleForOrg(supabase, organizationId).catch(() => new Map()),
     loadOrgSettings(supabase, organizationId),
+    countScreenStats(supabase, locationScope, now),
+    supabase
+      .from("activity_log")
+      .select("id, what, created_at")
+      .eq("org_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(15),
   ]);
 
-  const now = Date.now();
-  const screens = screensPage.items.map((screen) => {
-    const presence = screenPresence(screen.lastSeen, now);
-    const rules = schedules.get(screen.id) ?? [];
-    return {
-      id: screen.id,
-      name: screen.name,
-      place: screen.place || "No location",
-      status: presence.kind === "on" ? "on" as const : presence.kind === "off" ? "off" as const : "np" as const,
-      label: presence.label,
-      detail: presence.detail ?? "",
-      playing: nowPlayingName(rules, screen.defaultPlaylistId, playlists),
-    };
-  });
+  const screens = screensPage.items
+    .filter((screen) => locationScopeAllows(locationScope, screen.place))
+    .map((screen) => {
+      const presence = screenPresence(screen.lastSeen, now);
+      const rules = schedules.get(screen.id) ?? [];
+      return {
+        id: screen.id,
+        name: screen.name,
+        place: screen.place || "No location",
+        status: presence.kind === "on" ? "on" as const : presence.kind === "off" ? "off" as const : "np" as const,
+        label: presence.label,
+        detail: presence.detail ?? "",
+        playing: nowPlayingName(rules, screen.defaultPlaylistId, playlists),
+      };
+    });
 
   const alerts: ActivityDashboard["alerts"] = [];
   for (const screen of screens) {
@@ -84,20 +153,11 @@ export async function loadActivityDashboard(supabase: SupabaseClient, organizati
       }
     }
   }
-  if (settings.sold) {
-    const sold = itemsPage.items.filter((item) => !item.available);
-    if (sold.length > 0) {
-      alerts.push({ kind: "info", message: `Sold out: ${sold.map((item) => item.name).join(", ")}.` });
-    }
+  if (settings.sold && soldNames.length > 0) {
+    alerts.push({ kind: "info", message: `Sold out: ${soldNames.join(", ")}.` });
   }
 
-  const { data: logRows } = await supabase
-    .from("activity_log")
-    .select("id, what, created_at, user_id")
-    .eq("org_id", organizationId)
-    .order("created_at", { ascending: false })
-    .limit(15);
-
+  const logRows = logResult.data;
   const recent = (Array.isArray(logRows) ? logRows : []).map((row, index) => ({
     id: typeof row.id === "string" ? row.id : `log-${index}`,
     what: typeof row.what === "string" ? row.what : "",
@@ -106,12 +166,7 @@ export async function loadActivityDashboard(supabase: SupabaseClient, organizati
   }));
 
   return {
-    stats: {
-      screens: screens.length,
-      online: screens.filter((screen) => screen.status === "on").length,
-      offline: screens.filter((screen) => screen.status === "off").length,
-      notPaired: screens.filter((screen) => screen.status === "np").length,
-    },
+    stats: countedStats ?? statsFromScreens(screens),
     alerts,
     screens,
     recent,

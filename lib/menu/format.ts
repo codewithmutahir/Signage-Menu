@@ -16,7 +16,9 @@ export type ScreenPresence = {
   detail: string;
 };
 
-const ONLINE_WINDOW_MS = 180_000;
+// A screen counts as online only if it reported in the last 5 minutes.
+// Shared with the screens view and the activity count query so they never disagree.
+export const ONLINE_WINDOW_MS = 5 * 60_000;
 
 export function screenPresence(lastSeen: string | null, now = Date.now()): ScreenPresence {
   if (!lastSeen) return { kind: "np", label: "Not paired", detail: "" };

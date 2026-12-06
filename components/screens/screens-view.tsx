@@ -5,11 +5,8 @@ import { useState, useSyncExternalStore } from "react";
 import { MenuBoard } from "@/components/board/menu-board";
 import { ActionButton } from "@/components/ui/action-button";
 import { zonesForScreen } from "@/lib/menu/design";
-import { formatTimeAgo } from "@/lib/menu/format";
+import { formatTimeAgo, ONLINE_WINDOW_MS } from "@/lib/menu/format";
 import type { MenuItem, ScreenRecord, Zone } from "@/lib/menu/types";
-
-// A screen counts as online only if it reported in the last 5 minutes.
-const ONLINE_WINDOW_MS = 5 * 60_000;
 
 type ScreensViewProps = {
   screens: ScreenRecord[];
