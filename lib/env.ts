@@ -18,6 +18,17 @@ export function getUpstashEnv(): UpstashEnv | null {
   return { url, token };
 }
 
+// Optional. Comma-separated IPs that skip rate limits (e.g. office or monitoring servers).
+export function getRateLimitAllowlist(): Set<string> {
+  const raw = process.env.RATE_LIMIT_IP_ALLOWLIST ?? "";
+  return new Set(
+    raw
+      .split(",")
+      .map((ip) => ip.trim())
+      .filter(Boolean),
+  );
+}
+
 export function hasSupabaseEnv(): boolean {
   return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY);
 }

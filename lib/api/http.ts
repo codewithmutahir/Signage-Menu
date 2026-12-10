@@ -1,7 +1,7 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 
-import { getUpstashEnv } from "@/lib/env";
+import { getRateLimitAllowlist, getUpstashEnv } from "@/lib/env";
 import { DataError } from "@/lib/data/errors";
 
 export type PageQuery = {
@@ -183,6 +183,7 @@ function getUpstashLimiter(redis: Redis, limit: number, windowMs: number): Ratel
  * If Upstash errors, the request is allowed (fail-open) so players and staff are never blocked by Redis.
  */
 export async function enforceRateLimit(key: string, limit: number, windowMs: number, now = Date.now()): Promise<void> {
+  if (isAllowlistedKey(key)) return;
   const redis = getRedis();
   if (!redis) {
     const result = consumeRateLimit(buckets, key, limit, windowMs, now);
@@ -199,6 +200,17 @@ export async function enforceRateLimit(key: string, limit: number, windowMs: num
     const route = key.split(":")[0] ?? "unknown";
     console.error(`Rate limit check failed open (${route}):`, error instanceof Error ? error.name : "unknown");
   }
+}
+
+/**
+ * The IP is everything after the first colon, because IPv6 addresses contain colons too.
+ * Allowlisted IPs skip the limit, so keep this list short and trusted.
+ */
+export function isAllowlistedKey(key: string, allowlist: Set<string> = getRateLimitAllowlist()): boolean {
+  if (allowlist.size === 0) return false;
+  const separator = key.indexOf(":");
+  if (separator < 0) return false;
+  return allowlist.has(key.slice(separator + 1));
 }
 
 export class RateLimitError extends Error {
