@@ -305,3 +305,13 @@ Keep database / API trips low. The dashboard already holds list state in React; 
 ## Note on Next.js agent stubs
 
 `next dev` may try to inject a short Next.js agent stub into this file. Keep **this** document as the project’s real rules. If a stub is re-added, merge by restoring these sections — do not replace them with a one-line Next tip only.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

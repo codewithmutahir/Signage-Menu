@@ -1,12 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { ItemPhoto } from "@/components/board/item-photo";
 import { SlideShow } from "@/components/board/slide-show";
 import { resolveMenuZone } from "@/lib/menu/categories";
 import { BOARD_SIZE, zoneColors } from "@/lib/menu/design";
 import { fontStacks } from "@/lib/menu/fonts";
+import { createFitCache, isFontSetReady, type FitResult } from "@/lib/menu/fit-cache";
 import { fitTextBox, scaleCanvas } from "@/lib/menu/fit-text";
 import { formatPrice } from "@/lib/menu/format";
 import type { MenuItem, Orientation, Zone, ZoneRect } from "@/lib/menu/types";
@@ -39,14 +40,10 @@ function paintClock(root: ParentNode) {
   });
 }
 
-type FitResult = { fontSize: string; over: boolean };
-
-// Fitting runs many forced layouts per text box. Its result depends only on content, so a board
-// that remounts (back to Screens, scrolling) reuses it. Results are stored only after fonts load,
-// because text measured with fallback fonts gives wrong sizes.
-const FIT_CACHE_LIMIT = 200;
-const fitCache = new Map<string, FitResult[]>();
-let fontsSettled = false;
+// Fitting runs many forced layouts per text box. Its result depends only on content (zones carry
+// the font id), so a board that remounts reuses it. Results are stored only when no font is still
+// downloading, because text measured with fallback fonts gives wrong sizes.
+const fitCache = createFitCache(200);
 
 function applyFit(box: HTMLElement, entry: FitResult) {
   const inner = box.firstElementChild;
@@ -55,9 +52,9 @@ function applyFit(box: HTMLElement, entry: FitResult) {
   else delete box.dataset.over;
 }
 
-function fitBoxes(canvas: HTMLElement, cacheKey: string | null): boolean {
+function fitBoxes(canvas: HTMLElement, cacheKey: string): boolean {
   const boxes = Array.from(canvas.querySelectorAll<HTMLElement>(".fitbox"));
-  const cached = cacheKey ? fitCache.get(cacheKey) : undefined;
+  const cached = fitCache.get(cacheKey);
   if (cached && cached.length === boxes.length) {
     boxes.forEach((box, index) => applyFit(box, cached[index]));
     return cached.some((entry) => entry.over);
@@ -67,13 +64,7 @@ function fitBoxes(canvas: HTMLElement, cacheKey: string | null): boolean {
     const inner = box.firstElementChild;
     return { fontSize: inner instanceof HTMLElement ? inner.style.fontSize : "", over };
   });
-  if (cacheKey) {
-    if (fitCache.size >= FIT_CACHE_LIMIT) {
-      const oldest = fitCache.keys().next();
-      if (!oldest.done) fitCache.delete(oldest.value);
-    }
-    fitCache.set(cacheKey, results);
-  }
+  if (isFontSetReady(document.fonts)) fitCache.set(cacheKey, results);
   return results.some((entry) => entry.over);
 }
 
@@ -83,6 +74,8 @@ export function MenuBoard({ className, orientation, zones, items, selectedIndex,
   const onOverflowChangeRef = useRef(onOverflowChange);
   const isPortrait = orientation === "portrait";
   const size = isPortrait ? BOARD_SIZE.portrait : BOARD_SIZE.landscape;
+  // Serialised once per content change, not once per ResizeObserver frame.
+  const cacheKey = useMemo(() => JSON.stringify([isPortrait, zones, items]), [isPortrait, zones, items]);
 
   useLayoutEffect(() => {
     onOverflowChangeRef.current = onOverflowChange;
@@ -92,12 +85,10 @@ export function MenuBoard({ className, orientation, zones, items, selectedIndex,
     const root = rootRef.current;
     const canvas = canvasRef.current;
     if (!root || !canvas) return;
-    let cancelled = false;
     const measure = () => {
       // Hidden boards report 0 size; fitting them would cache wrong font sizes.
       if (root.clientWidth === 0 || root.clientHeight === 0) return;
       scaleCanvas(root, canvas, size.width, size.height);
-      const cacheKey = fontsSettled ? JSON.stringify([isPortrait, zones, items]) : null;
       const isOverflowing = fitBoxes(canvas, cacheKey);
       paintClock(root);
       onOverflowChangeRef.current?.(isOverflowing);
@@ -105,17 +96,16 @@ export function MenuBoard({ className, orientation, zones, items, selectedIndex,
     measure();
     const observer = new ResizeObserver(() => measure());
     observer.observe(root);
+    // Re-fit when a font finishes downloading; the first fit may have used fallback metrics.
+    const fonts = document.fonts;
+    fonts?.addEventListener("loadingdone", measure);
     const timer = isPreview ? null : window.setInterval(() => paintClock(root), 1000);
-    void (document.fonts?.ready ?? Promise.resolve()).then(() => {
-      fontsSettled = true;
-      if (!cancelled && root.contains(canvas)) measure();
-    });
     return () => {
-      cancelled = true;
       observer.disconnect();
+      fonts?.removeEventListener("loadingdone", measure);
       if (timer !== null) window.clearInterval(timer);
     };
-  }, [isPortrait, isPreview, items, selectedIndex, size.height, size.width, zones]);
+  }, [cacheKey, isPreview, selectedIndex, size.height, size.width]);
 
   return (
     <div ref={rootRef} className={["mlroot", className].filter(Boolean).join(" ")}>
