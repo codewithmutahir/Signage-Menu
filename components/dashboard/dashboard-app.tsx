@@ -644,6 +644,8 @@ export function DashboardApp({
                 invalidateActivity();
               } catch (error) {
                 await handleError(error);
+                // Rethrow so the editor's autosave can roll back just this field.
+                throw error;
               }
             }}
             onInvalid={flash}

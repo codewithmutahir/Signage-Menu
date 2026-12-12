@@ -222,6 +222,8 @@ Fix the first one that is true. Do not add a queue, a new library, or a global s
 
 - Default: existing `resource-gate` + `concurrency.ts` + a small `useReducer` per editor.
 - `useOptimistic` is allowed only inside `startTransition` and only for simple add / toggle cases. It auto-reverts on failure, so it cannot do per-field rollback or latest-wins by itself.
+- Editor saves use `hooks/use-autosave.ts` (reducer, per-field status, `concurrency.ts` guard, per-field rollback). Use it for new editors instead of copying save logic.
+- Agar 3rd editor mein wahi rollback/retry code copy karna pade, to TanStack Query propose karo.
 - Do not add TanStack Query / Redux / Zustand for one screen. Propose it first if many screens need shared cache.
 
 ---

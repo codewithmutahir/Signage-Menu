@@ -1,15 +1,18 @@
 "use client";
 
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 
 import { MenuBoard } from "@/components/board/menu-board";
 import { ActionButton } from "@/components/ui/action-button";
-import { createRequestScope } from "@/lib/async/concurrency";
+import { type AutosaveStatus, useAutosave } from "@/hooks/use-autosave";
 import { zonesForScreen } from "@/lib/menu/design";
 import { playlistScreenSelectOptions } from "@/lib/menu/playlist-screens";
 import type { MenuItem, PlaylistRecord, PlaylistTransition, ScreenRecord } from "@/lib/menu/types";
 
 type PlaylistItemsPatch = Array<{ screenId: string; durationSec: number; transition: PlaylistTransition }>;
+type PlaylistDraft = { name: string; items: PlaylistRecord["items"] };
+
+const EMPTY_DRAFT: PlaylistDraft = { name: "", items: [] };
 
 type PlaylistsViewProps = {
   playlists: PlaylistRecord[];
@@ -39,6 +42,20 @@ function previewEnterClass(transition: PlaylistTransition | undefined): string {
   return "pl-enter-fade";
 }
 
+/** Tiny in-place save hint; reuses existing `.mut` / `.err` / `.btn` styles. */
+function SaveHint({ status, onRetry }: { status: AutosaveStatus; onRetry: () => void }) {
+  if (status === "saving") return <span className="mut" role="status">Saving…</span>;
+  if (status === "error") {
+    return (
+      <span className="err" role="alert">
+        Could not save.{" "}
+        <button className="btn alt" type="button" onClick={onRetry}>Retry</button>
+      </span>
+    );
+  }
+  return null;
+}
+
 export function PlaylistsView({
   playlists,
   screens,
@@ -51,15 +68,17 @@ export function PlaylistsView({
 }: PlaylistsViewProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const playlist = playlists.find((entry) => entry.id === editingId) ?? null;
-  const [name, setName] = useState("");
-  const [draftItems, setDraftItems] = useState<PlaylistRecord["items"]>([]);
   const [previewIndex, setPreviewIndex] = useState(0);
-  const saveTimer = useRef<number | null>(null);
-  const saveScope = useRef(createRequestScope());
-  const draftItemsRef = useRef(draftItems);
-  const pendingSaveRef = useRef<PlaylistRecord["items"] | null>(null);
-  const saveInFlightRef = useRef(false);
-  draftItemsRef.current = draftItems;
+  const autosave = useAutosave<PlaylistDraft>(EMPTY_DRAFT, async (field, value) => {
+    if (!editingId) return;
+    if (typeof value === "string") {
+      await onSave(editingId, { name: value });
+      return;
+    }
+    if (Array.isArray(value)) await onSave(editingId, { items: itemsPatch(value) });
+  });
+  const name = autosave.draft.name;
+  const draftItems = autosave.draft.items;
 
   // Load draft only when opening / switching playlists — not after every background save.
   useEffect(() => {
@@ -69,18 +88,10 @@ export function PlaylistsView({
       setEditingId(null);
       return;
     }
-    setName(entry.name);
-    setDraftItems(entry.items);
+    autosave.reset({ name: entry.name, items: entry.items });
     setPreviewIndex(0);
-    saveScope.current.startSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync on edit target only
   }, [editingId]);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    };
-  }, []);
 
   useEffect(() => {
     if (!editingId || draftItems.length === 0) return;
@@ -91,53 +102,11 @@ export function PlaylistsView({
     return () => window.clearTimeout(timer);
   }, [editingId, draftItems, previewIndex]);
 
-  function flushItemsSave(playlistId: string): void {
-    if (saveInFlightRef.current) return;
-    const snapshot = pendingSaveRef.current;
-    if (!snapshot) return;
-    pendingSaveRef.current = null;
-    saveInFlightRef.current = true;
-    const requestId = saveScope.current.startRequest();
-    void Promise.resolve(onSave(playlistId, { items: itemsPatch(snapshot) })).then(
-      () => {
-        saveInFlightRef.current = false;
-        if (!saveScope.current.isRequest(requestId)) return;
-        // A newer edit landed while this save was in flight — persist that next.
-        if (pendingSaveRef.current) flushItemsSave(playlistId);
-      },
-      () => {
-        saveInFlightRef.current = false;
-        // Keep the draft; queue another attempt only if the user edited again.
-        if (pendingSaveRef.current && saveScope.current.isRequest(requestId)) {
-          flushItemsSave(playlistId);
-        }
-      },
-    );
-  }
-
-  function queueItemsSave(snapshot: PlaylistRecord["items"], delayMs: number): void {
-    if (!playlist) return;
-    pendingSaveRef.current = snapshot;
-    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    const playlistId = playlist.id;
-    const run = () => {
-      saveTimer.current = null;
-      flushItemsSave(playlistId);
-    };
-    if (delayMs <= 0) {
-      run();
-      return;
-    }
-    saveTimer.current = window.setTimeout(run, delayMs);
-  }
-
   /** Optimistic local update; coalesce rapid edits into one background save. */
-  function persistItems(next: PlaylistRecord["items"], delayMs = 280): void {
-    if (!playlist) return;
-    draftItemsRef.current = next;
-    setDraftItems(next);
+  function commitItems(next: PlaylistRecord["items"], delayMs = 280): void {
+    autosave.setField("items", next);
     if (previewIndex >= next.length) setPreviewIndex(0);
-    queueItemsSave(next, delayMs);
+    autosave.saveField("items", delayMs);
   }
 
   function updateSlide(
@@ -145,11 +114,11 @@ export function PlaylistsView({
     patch: Partial<Pick<PlaylistRecord["items"][number], "screenId" | "durationSec" | "transition">>,
     options?: { preview?: boolean; delayMs?: number },
   ): void {
-    const next = draftItemsRef.current.map((entry, entryIndex) =>
+    const next = autosave.getDraft().items.map((entry, entryIndex) =>
       entryIndex === index ? { ...entry, ...patch } : entry,
     );
     if (options?.preview) setPreviewIndex(index);
-    persistItems(next, options?.delayMs ?? 0);
+    commitItems(next, options?.delayMs ?? 0);
   }
 
   const safePreviewIndex = draftItems.length === 0 ? 0 : previewIndex % draftItems.length;
@@ -205,11 +174,7 @@ export function PlaylistsView({
           pendingLabel="Deleting…"
           disabled={!canEdit}
           onAction={async () => {
-            if (saveTimer.current !== null) {
-              window.clearTimeout(saveTimer.current);
-              saveTimer.current = null;
-            }
-            saveScope.current.startSession();
+            autosave.cancel();
             await onDelete(playlist.id);
             setEditingId(null);
           }}
@@ -249,17 +214,20 @@ export function PlaylistsView({
           value={name}
           disabled={!canEdit}
           maxLength={120}
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => autosave.setField("name", event.target.value)}
           onBlur={() => {
             const trimmed = name.trim();
             if (!trimmed) {
-              setName(playlist.name);
+              autosave.setField("name", playlist.name);
               onInvalid("A playlist needs a name.");
               return;
             }
-            if (trimmed !== playlist.name) void onSave(playlist.id, { name: trimmed });
+            if (trimmed === playlist.name) return;
+            autosave.setField("name", trimmed);
+            autosave.saveField("name");
           }}
         />
+        <SaveHint status={autosave.status.name} onRetry={() => autosave.retry("name")} />
         {screens.length === 0 ? (
           <p className="mut" style={{ margin: "12px 0 0" }}>
             Screens you add on the Screens page appear here as designs you can put in the loop.
@@ -291,15 +259,14 @@ export function PlaylistsView({
                 aria-label="Seconds"
                 onChange={(event) => {
                   const durationSec = Number(event.target.value) || 10;
-                  const next = draftItemsRef.current.map((entry, entryIndex) =>
+                  const next = autosave.getDraft().items.map((entry, entryIndex) =>
                     entryIndex === index ? { ...entry, durationSec } : entry,
                   );
-                  draftItemsRef.current = next;
-                  setDraftItems(next);
-                  queueItemsSave(next, 400);
+                  autosave.setField("items", next);
+                  autosave.saveField("items", 400);
                 }}
                 onBlur={() => {
-                  queueItemsSave(draftItemsRef.current, 0);
+                  autosave.saveField("items", 0);
                 }}
               />
               <select
@@ -325,11 +292,11 @@ export function PlaylistsView({
                   disabled={!canEdit || index === 0}
                   aria-label="Move up"
                   onClick={() => {
-                    const next = draftItemsRef.current.slice();
+                    const next = autosave.getDraft().items.slice();
                     const [moved] = next.splice(index, 1);
                     next.splice(index - 1, 0, moved);
                     setPreviewIndex(index - 1);
-                    persistItems(next, 280);
+                    commitItems(next, 280);
                   }}
                 >
                   ↑
@@ -340,11 +307,11 @@ export function PlaylistsView({
                   disabled={!canEdit || index === draftItems.length - 1}
                   aria-label="Move down"
                   onClick={() => {
-                    const next = draftItemsRef.current.slice();
+                    const next = autosave.getDraft().items.slice();
                     const [moved] = next.splice(index, 1);
                     next.splice(index + 1, 0, moved);
                     setPreviewIndex(index + 1);
-                    persistItems(next, 280);
+                    commitItems(next, 280);
                   }}
                 >
                   ↓
@@ -355,8 +322,8 @@ export function PlaylistsView({
                   disabled={!canEdit}
                   aria-label="Remove"
                   onClick={() => {
-                    persistItems(
-                      draftItemsRef.current.filter((_, entryIndex) => entryIndex !== index),
+                    commitItems(
+                      autosave.getDraft().items.filter((_, entryIndex) => entryIndex !== index),
                       0,
                     );
                   }}
@@ -374,9 +341,9 @@ export function PlaylistsView({
           onClick={() => {
             const screenId = screens[0]?.id;
             if (!screenId) return;
-            persistItems(
+            commitItems(
               [
-                ...draftItemsRef.current,
+                ...autosave.getDraft().items,
                 { id: `local-${Date.now()}`, screenId, durationSec: 10, transition: "fade" },
               ],
               0,
@@ -385,6 +352,7 @@ export function PlaylistsView({
         >
           Add slide
         </button>
+        <SaveHint status={autosave.status.items} onRetry={() => autosave.retry("items")} />
       </div>
     </>
   );
