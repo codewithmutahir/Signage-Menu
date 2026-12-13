@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
 
-import { autosaveReducer, type AutosaveState } from "@/hooks/use-autosave";
+import { type Autosave, autosaveReducer, type AutosaveState, useAutosave } from "@/hooks/use-autosave";
 
 type Draft = { name: string; items: string[] };
 
@@ -60,5 +63,67 @@ describe("autosaveReducer", () => {
 
     expect(reset.draft).toEqual({ name: "Breakfast", items: [] });
     expect(reset.status).toEqual({ name: "idle", items: "idle" });
+  });
+});
+
+describe("useAutosave unmount flush", () => {
+  it("sends a pending debounced edit once when the editor unmounts before the delay", async () => {
+    // Node test env has no DOM: a bare window (timers only) lets React render a null component.
+    const globals = globalThis as unknown as Record<string, unknown>;
+    const previousWindow = globals.window;
+    globals.window = {
+      setTimeout: (...args: Parameters<typeof setTimeout>) => globalThis.setTimeout(...args),
+      clearTimeout: (id: ReturnType<typeof setTimeout> | undefined) => globalThis.clearTimeout(id),
+    };
+    globals.IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    try {
+      const save = vi.fn(async () => {});
+      let api: Autosave<Draft> | null = null;
+      function Harness() {
+        api = useAutosave<Draft>({ name: "", items: [] }, save);
+        return null;
+      }
+      // React reads these DOM hooks during commit; they are inert stubs here.
+      const fakeDocument = {
+        activeElement: null,
+        addEventListener() {},
+        removeEventListener() {},
+        defaultView: { HTMLIFrameElement: class {}, document: null as unknown },
+      };
+      fakeDocument.defaultView.document = fakeDocument;
+      const container = {
+        nodeType: 1,
+        tagName: "DIV",
+        ownerDocument: fakeDocument,
+        firstChild: null,
+        addEventListener() {},
+        removeEventListener() {},
+        appendChild() {},
+        removeChild() {},
+        insertBefore() {},
+      };
+      const root = createRoot(container as unknown as Element);
+      await act(async () => root.render(createElement(Harness)));
+
+      act(() => {
+        api!.setField("name", "Lunch");
+        api!.saveField("name", 400);
+      });
+      expect(save).not.toHaveBeenCalled();
+
+      act(() => root.unmount());
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledWith("name", "Lunch");
+
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      globals.window = previousWindow;
+      delete globals.IS_REACT_ACT_ENVIRONMENT;
+    }
   });
 });

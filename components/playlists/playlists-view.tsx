@@ -4,7 +4,8 @@ import { useDeferredValue, useEffect, useState } from "react";
 
 import { MenuBoard } from "@/components/board/menu-board";
 import { ActionButton } from "@/components/ui/action-button";
-import { type AutosaveStatus, useAutosave } from "@/hooks/use-autosave";
+import { SaveHint } from "@/components/ui/save-hint";
+import { useAutosave } from "@/hooks/use-autosave";
 import { zonesForScreen } from "@/lib/menu/design";
 import { playlistScreenSelectOptions } from "@/lib/menu/playlist-screens";
 import type { MenuItem, PlaylistRecord, PlaylistTransition, ScreenRecord } from "@/lib/menu/types";
@@ -40,20 +41,6 @@ function previewEnterClass(transition: PlaylistTransition | undefined): string {
   if (transition === "slide") return "pl-enter-slide";
   if (transition === "none") return "pl-enter-none";
   return "pl-enter-fade";
-}
-
-/** Tiny in-place save hint; reuses existing `.mut` / `.err` / `.btn` styles. */
-function SaveHint({ status, onRetry }: { status: AutosaveStatus; onRetry: () => void }) {
-  if (status === "saving") return <span className="mut" role="status">Saving…</span>;
-  if (status === "error") {
-    return (
-      <span className="err" role="alert">
-        Could not save.{" "}
-        <button className="btn alt" type="button" onClick={onRetry}>Retry</button>
-      </span>
-    );
-  }
-  return null;
 }
 
 export function PlaylistsView({

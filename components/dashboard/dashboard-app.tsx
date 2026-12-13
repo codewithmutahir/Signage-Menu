@@ -57,6 +57,7 @@ import {
 } from "@/lib/api/browser";
 import { createRequestScope } from "@/lib/async/concurrency";
 import {
+  createInFlightFetch,
   createKeyedResourceGate,
   createResourceGate,
   createTtlResourceGate,
@@ -131,6 +132,13 @@ export function DashboardApp({
   const [session, setSession] = useState<Exclude<SessionResponse, { status: "confirm-email" }>>(
     initial.session.status === "confirm-email" ? { status: "signed-out" } : initial.session,
   );
+  // Set while signing out so autosave flushes from the editor unmount cannot reach the server.
+  const signingOutRef = useRef(false);
+
+  useEffect(() => {
+    // Any signed-in session (new sign-in) ends the sign-out window.
+    if (session.status !== "signed-out") signingOutRef.current = false;
+  }, [session.status]);
   const [view, setView] = useState<WorkspaceView>("activity");
   // Screens stays mounted after the first visit: leaving and returning must not rebuild every preview.
   const [hasOpenedScreens, setHasOpenedScreens] = useState(false);
@@ -179,6 +187,15 @@ export function DashboardApp({
   const [teamGate] = useState(() => createResourceGate());
   const [activityGate] = useState(() => createTtlResourceGate(ACTIVITY_CACHE_TTL_MS));
   const [schedulesGate] = useState(() => createKeyedResourceGate());
+  // One scope per loader: a slow response for an older request must not overwrite a newer one.
+  const [activityScope] = useState(() => createRequestScope());
+  const [locationsScope] = useState(() => createRequestScope());
+  const [teamScope] = useState(() => createRequestScope());
+  const [schedulesScope] = useState(() => createRequestScope());
+  const [activityFlight] = useState(() => createInFlightFetch<Awaited<ReturnType<typeof fetchActivity>>>());
+  const [playlistsFlight] = useState(() => createInFlightFetch<Awaited<ReturnType<typeof fetchPlaylists>>>());
+  const [locationsFlight] = useState(() => createInFlightFetch<Awaited<ReturnType<typeof fetchLocations>>>());
+  const [teamFlight] = useState(() => createInFlightFetch<Awaited<ReturnType<typeof fetchTeam>>>());
   const flash = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
   }, []);
@@ -238,8 +255,10 @@ export function DashboardApp({
 
   const loadActivity = useCallback(async (options?: { force?: boolean }) => {
     if (!activityGate.shouldLoad(options?.force)) return;
+    const requestId = activityScope.startRequest();
     try {
-      const next = await fetchActivity();
+      const next = await activityFlight.run(fetchActivity, { force: options?.force });
+      if (!activityScope.isRequest(requestId)) return;
       activityGate.markLoaded();
       const pending = alertSettingsDesired.current;
       const saved = alertSettingsSaved.current;
@@ -257,7 +276,7 @@ export function DashboardApp({
     } catch (error) {
       await handleError(error);
     }
-  }, [activityGate, handleError]);
+  }, [activityFlight, activityGate, activityScope, handleError]);
 
   const flushAlertSettings = useCallback(async () => {
     if (alertSettingsBusy.current) return;
@@ -305,28 +324,31 @@ export function DashboardApp({
     if (!playlistsGate.shouldLoad(options?.force)) return;
     const requestId = startPlaylistLoad();
     try {
-      const next = await fetchPlaylists();
+      const next = await playlistsFlight.run(fetchPlaylists, { force: options?.force });
       if (!publishPlaylists(requestId, next)) return;
       playlistsGate.markLoaded();
     } catch (error) {
       if (!isCurrentPlaylistLoad(requestId)) return;
       await handleError(error);
     }
-  }, [handleError, isCurrentPlaylistLoad, playlistsGate, publishPlaylists, startPlaylistLoad]);
+  }, [handleError, isCurrentPlaylistLoad, playlistsFlight, playlistsGate, publishPlaylists, startPlaylistLoad]);
 
   const loadLocations = useCallback(async (options?: { force?: boolean }) => {
     if (!locationsGate.shouldLoad(options?.force)) return;
     const showLoading = !locationsGate.isLoaded();
     if (showLoading) setIsLocationsLoading(true);
+    const requestId = locationsScope.startRequest();
     try {
-      setLocations(await fetchLocations());
+      const next = await locationsFlight.run(fetchLocations, { force: options?.force });
+      if (!locationsScope.isRequest(requestId)) return;
+      setLocations(next);
       locationsGate.markLoaded();
     } catch (error) {
       await handleError(error);
     } finally {
       if (showLoading) setIsLocationsLoading(false);
     }
-  }, [handleError, locationsGate]);
+  }, [handleError, locationsFlight, locationsGate, locationsScope]);
 
   const { ensureLoaded: ensureMediaLoaded, applyStorage: applyMediaStorage, prependUploaded, removeIds: removeMediaIds, reset: resetMedia } = mediaLibrary;
 
@@ -342,20 +364,23 @@ export function DashboardApp({
 
   const loadTeam = useCallback(async (options?: { force?: boolean }) => {
     if (!teamGate.shouldLoad(options?.force)) return;
+    const requestId = teamScope.startRequest();
     try {
-      const payload = await fetchTeam();
+      const payload = await teamFlight.run(fetchTeam, { force: options?.force });
+      if (!teamScope.isRequest(requestId)) return;
       setTeamMembers(payload.members);
       setTeamInvites(payload.invites);
       teamGate.markLoaded();
     } catch (error) {
       await handleError(error);
     }
-  }, [handleError, teamGate]);
+  }, [handleError, teamFlight, teamGate, teamScope]);
 
   const loadSchedules = useCallback(async (screenList: ScreenRecord[], options?: { force?: boolean }) => {
     const ids = screenList.map((screen) => screen.id);
     const need = schedulesGate.missing(ids, options?.force);
     if (need.length === 0) return;
+    const requestId = schedulesScope.startRequest();
     try {
       // One batch request instead of one per screen; browsers only run a few requests at a time.
       const batches: string[][] = [];
@@ -363,14 +388,16 @@ export function DashboardApp({
         batches.push(need.slice(start, start + SCHEDULE_BATCH_SIZE));
       }
       const payloads = await Promise.all(batches.map((batch) => fetchSchedules(batch)));
+      if (!schedulesScope.isRequest(requestId)) return;
       const received = Object.assign({}, ...payloads.map((payload) => payload.rules));
       const entries = need.map((screenId) => [screenId, received[screenId] ?? []] as const);
       schedulesGate.markLoaded(need);
       setRulesByScreen((current) => ({ ...current, ...Object.fromEntries(entries) }));
     } catch (error) {
+      if (!schedulesScope.isRequest(requestId)) return;
       await handleError(error);
     }
-  }, [handleError, schedulesGate]);
+  }, [handleError, schedulesGate, schedulesScope]);
 
   const invalidateActivity = useCallback(() => {
     activityGate.invalidate();
@@ -432,9 +459,11 @@ export function DashboardApp({
   }
 
   async function handleSignOut() {
+    signingOutRef.current = true;
     try {
       await signOut();
     } catch (error) {
+      signingOutRef.current = false;
       await handleError(error);
       return;
     }
@@ -454,6 +483,17 @@ export function DashboardApp({
     teamGate.invalidate();
     activityGate.invalidate();
     schedulesGate.invalidate();
+    // Drop responses still in flight so they cannot repopulate the signed-out view,
+    // and stop the next user from joining a fetch that started for this one.
+    locationsScope.startRequest();
+    teamScope.startRequest();
+    activityScope.startRequest();
+    schedulesScope.startRequest();
+    startPlaylistLoad();
+    locationsFlight.reset();
+    playlistsFlight.reset();
+    teamFlight.reset();
+    activityFlight.reset();
     alertSettingsDesired.current = null;
     alertSettingsSaved.current = null;
     setDraft(null);
@@ -637,6 +677,8 @@ export function DashboardApp({
               });
             }}
             onSave={async (id, patch) => {
+              // Pending autosave from a signed-out editor must not reach the server or touch the new view.
+              if (signingOutRef.current) return;
               // Optimistic slide edits can fire back-to-back; skip the global run() lock.
               try {
                 commitPlaylists(await updatePlaylist(id, patch));
@@ -788,36 +830,44 @@ export function DashboardApp({
             library={mediaLibrary}
             canEdit={ready.canEdit}
             onBack={() => leaveTo("screens")}
-            onSave={async () => {
-              const snapshot = draft.zones;
-              const orientation = draft.orientation;
-              const previous = screens.find((screen) => screen.id === draft.screenId)?.zones ?? [];
-              const previousOrientation = screens.find((screen) => screen.id === draft.screenId)?.orientation;
-              await run(async () => {
-                let nextScreens = (await updateScreen(draft.screenId, { zones: snapshot })).items;
-                if (previousOrientation !== orientation) {
-                  nextScreens = (await updateScreen(draft.screenId, { orientation })).items;
+            onSave={async (patch) => {
+              // Autosave sends one field at a time; a failure is rethrown so only that field shows an error.
+              if (signingOutRef.current) return;
+              const screenId = draft.screenId;
+              try {
+                if (patch.orientation) {
+                  commitScreens((await updateScreen(screenId, { orientation: patch.orientation })).items);
                 }
-                commitScreens(nextScreens);
-                const kept = slideSources(snapshot);
-                let warning = "";
-                for (const src of slideSources(previous)) {
-                  if (kept.has(src)) continue;
-                  const parsed = parseSlideSrc(src);
-                  if (!parsed || parsed.screenId !== draft.screenId) continue;
-                  try {
-                    await deleteSignageSlide(draft.screenId, parsed.slideId);
-                  } catch (error) {
-                    warning = error instanceof Error ? error.message : "A removed image could not be deleted.";
+                if (patch.zones) {
+                  const snapshot = patch.zones;
+                  const previous = screens.find((screen) => screen.id === screenId)?.zones ?? [];
+                  commitScreens((await updateScreen(screenId, { zones: snapshot })).items);
+                  const kept = slideSources(snapshot);
+                  let warning = "";
+                  for (const src of slideSources(previous)) {
+                    if (kept.has(src)) continue;
+                    const parsed = parseSlideSrc(src);
+                    if (!parsed || parsed.screenId !== screenId) continue;
+                    try {
+                      await deleteSignageSlide(screenId, parsed.slideId);
+                    } catch (error) {
+                      warning = error instanceof Error ? error.message : "A removed image could not be deleted.";
+                    }
                   }
+                  if (warning) flash(`Design saved. ${warning}`);
                 }
+                // A newer edit made while this save was in flight keeps the draft dirty.
                 setDraft((current) => {
-                  if (!current || JSON.stringify(current.zones) !== JSON.stringify(snapshot)) return current;
+                  if (!current || current.screenId !== screenId) return current;
+                  if (patch.zones && JSON.stringify(current.zones) !== JSON.stringify(patch.zones)) return current;
+                  if (patch.orientation && current.orientation !== patch.orientation) return current;
                   return { ...current, isDirty: false };
                 });
                 invalidateActivity();
-                flash(warning ? `Design saved. ${warning}` : "Design saved");
-              });
+              } catch (error) {
+                await handleError(error);
+                throw error;
+              }
             }}
             onChange={setDraft}
             onPlace={(place) => {

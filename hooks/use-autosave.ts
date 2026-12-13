@@ -90,12 +90,21 @@ export function useAutosave<T extends object>(
   const inFlight = useRef(new Set<keyof T>());
   const queued = useRef(new Set<keyof T>());
   const attempts = useRef(new Map<keyof T, number>());
+  const mounted = useRef(false);
 
   useEffect(() => {
+    mounted.current = true;
     const pendingTimers = timers.current;
     return () => {
-      pendingTimers.forEach((id) => window.clearTimeout(id));
+      mounted.current = false;
+      // Leaving the editor (unmount / view switch) sends debounced edits now instead of dropping them.
+      for (const field of [...pendingTimers.keys()]) {
+        window.clearTimeout(pendingTimers.get(field));
+        pendingTimers.delete(field);
+        run(field);
+      }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only; run() reads refs only
   }, []);
 
   function scopeFor(field: keyof T) {
@@ -111,6 +120,8 @@ export function useAutosave<T extends object>(
     // A reset/cancel happened while this request was in flight; its result is stale.
     if (!scopeFor(field).isRequest(requestId)) return;
     inFlight.current.delete(field);
+    // The editor is gone: the save already went out, so skip state updates and retries.
+    if (!mounted.current) return;
     const hasQueued = queued.current.delete(field);
     if (ok) {
       attempts.current.delete(field);
@@ -138,7 +149,7 @@ export function useAutosave<T extends object>(
     inFlight.current.add(field);
     const requestId = scopeFor(field).startRequest();
     const value = draftRef.current[field];
-    dispatch({ type: "saving", field });
+    if (mounted.current) dispatch({ type: "saving", field });
     saveRef.current(field, value).then(
       () => finish(field, requestId, value, true),
       () => finish(field, requestId, value, false),

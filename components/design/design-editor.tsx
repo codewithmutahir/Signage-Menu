@@ -6,6 +6,8 @@ import { MenuBoard } from "@/components/board/menu-board";
 import { MediaPickerModal } from "@/components/media/media-picker-modal";
 import type { MediaLibrary } from "@/components/media/use-media-library";
 import { ActionButton } from "@/components/ui/action-button";
+import { SaveHint } from "@/components/ui/save-hint";
+import { useAutosave } from "@/hooks/use-autosave";
 import { listCategories, resolveCategory } from "@/lib/menu/categories";
 import { PRESETS, THEMES, changeZoneType, cloneZones, zoneColors } from "@/lib/menu/design";
 import { FONTS, resolveFontId } from "@/lib/menu/fonts";
@@ -22,6 +24,16 @@ export type DesignDraft = {
   isDirty: boolean;
 };
 
+/** Only the fields that persist to the screen; place and name save elsewhere. */
+export type DesignSavePatch = { zones?: Zone[]; orientation?: DesignDraft["orientation"] };
+type DesignAutosaveDraft = { zones: Zone[]; orientation: DesignDraft["orientation"] };
+
+/** Text-like inputs wait this long after the last keystroke before saving. */
+const TEXT_SAVE_DELAY_MS = 400;
+
+/** Edits can pass a save delay; selects and toggles save right away. */
+type ZoneChange = (zone: Zone, delayMs?: number) => void;
+
 type DesignEditorProps = {
   draft: DesignDraft;
   items: MenuItem[];
@@ -32,7 +44,7 @@ type DesignEditorProps = {
   library: MediaLibrary;
   canEdit: boolean;
   onBack: () => void;
-  onSave: () => Promise<void>;
+  onSave: (patch: DesignSavePatch) => Promise<void>;
   onChange: (draft: DesignDraft) => void;
   onPlace: (place: string) => void;
   onSaveTemplate: (name: string) => Promise<boolean>;
@@ -75,55 +87,80 @@ export function DesignEditor({
   onInvalid,
 }: DesignEditorProps) {
   const [isOverflowing, setIsOverflowing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const modKey = useSyncExternalStore(subscribeToNothing, getModKey, getServerModKey);
   const [templateName, setTemplateName] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState("");
-  const isSavingRef = useRef(false);
   const canEditRef = useRef(canEdit);
-  const onSaveRef = useRef(onSave);
   const zone = draft.zones[draft.selectedIndex] ?? draft.zones[0];
   const categories = listCategories(items);
   const templateValue = selectedTemplate.startsWith("t:") && !templates.some((template) => `t:${template.id}` === selectedTemplate)
     ? ""
     : selectedTemplate;
 
+  const autosave = useAutosave<DesignAutosaveDraft>(
+    { zones: draft.zones, orientation: draft.orientation },
+    async (field, value) => {
+      if (field === "zones" && Array.isArray(value)) {
+        await onSave({ zones: value });
+        return;
+      }
+      if (field === "orientation" && (value === "landscape" || value === "portrait")) {
+        await onSave({ orientation: value });
+      }
+    },
+  );
+  const isSaving = autosave.status.zones === "saving" || autosave.status.orientation === "saving";
+  const failedField = autosave.status.zones === "error" ? "zones" : autosave.status.orientation === "error" ? "orientation" : null;
+
+  // Load the autosave draft only when a different screen's design opens.
+  useEffect(() => {
+    autosave.reset({ zones: draft.zones, orientation: draft.orientation });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync on screen change only
+  }, [draft.screenId]);
+
+  function saveAll() {
+    if (!canEditRef.current) return;
+    autosave.saveField("zones");
+    autosave.saveField("orientation");
+  }
+  const saveAllRef = useRef(saveAll);
+
+  // Refs keep the window Ctrl+S listener (registered once) on the latest values.
   useEffect(() => {
     canEditRef.current = canEdit;
-    onSaveRef.current = onSave;
-  }, [canEdit, onSave]);
-
-  async function saveDesign() {
-    if (!canEditRef.current || isSavingRef.current) return;
-    isSavingRef.current = true;
-    setIsSaving(true);
-    try {
-      await onSaveRef.current();
-    } finally {
-      isSavingRef.current = false;
-      setIsSaving(false);
-    }
-  }
+    saveAllRef.current = saveAll;
+  });
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== "s") return;
-      if (!canEditRef.current || isSavingRef.current) return;
+      if (!canEditRef.current) return;
       event.preventDefault();
-      void saveDesign();
+      saveAllRef.current();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  function updateZone(next: Zone) {
+  /** Optimistic: the preview updates now; the save is coalesced by `delayMs`. */
+  function commitZones(zones: Zone[], options: { delayMs?: number; selectedIndex?: number } = {}) {
+    autosave.setField("zones", zones);
     onChange({
       ...draft,
       isDirty: true,
-      zones: draft.zones.map((current, index) => (index === draft.selectedIndex ? next : current)),
+      zones,
+      selectedIndex: options.selectedIndex ?? draft.selectedIndex,
     });
+    autosave.saveField("zones", options.delayMs ?? 0);
   }
+
+  const updateZone: ZoneChange = (next, delayMs) => {
+    commitZones(
+      draft.zones.map((current, index) => (index === draft.selectedIndex ? next : current)),
+      { delayMs },
+    );
+  };
 
   async function saveTemplate(): Promise<void> {
     const name = templateName.trim();
@@ -149,15 +186,19 @@ export function DesignEditor({
               <kbd className="kbd-key">S</kbd>
             </span>
           ) : null}
+          <SaveHint
+            status={failedField ? "error" : isSaving ? "saving" : "idle"}
+            onRetry={() => {
+              if (failedField) autosave.retry(failedField);
+            }}
+          />
           <button
             type="button"
             className={isSaving ? "btn busy" : "btn"}
-            disabled={!canEdit || isSaving}
+            disabled={!canEdit}
             aria-busy={isSaving || undefined}
             aria-keyshortcuts="Control+s Meta+s"
-            onClick={() => {
-              void saveDesign();
-            }}
+            onClick={saveAll}
           >
             {isSaving ? <span className="btn-spinner" aria-hidden /> : null}
             {isSaving ? "Saving…" : "Save design"}
@@ -219,7 +260,9 @@ export function DesignEditor({
               disabled={!canEdit}
               onChange={(event) => {
                 const orientation = event.target.value === "portrait" ? "portrait" : "landscape";
+                autosave.setField("orientation", orientation);
                 onChange({ ...draft, orientation, isDirty: true });
+                autosave.saveField("orientation");
               }}
             >
               <option value="landscape">Landscape</option>
@@ -241,7 +284,7 @@ export function DesignEditor({
                   : templates.find((template) => template.id === value.slice(2));
                 if (!source) return;
                 setSelectedTemplate(value);
-                onChange({ ...draft, zones: cloneZones(source.zones), selectedIndex: 0, isDirty: true });
+                commitZones(cloneZones(source.zones), { selectedIndex: 0 });
               }}
             >
               <option value="">Choose a template...</option>
@@ -396,7 +439,7 @@ function ZoneFields({
   media: MediaAssetRecord[];
   library: MediaLibrary;
   canEdit: boolean;
-  onChange: (zone: Zone) => void;
+  onChange: ZoneChange;
   onUploadMedia: (file: File) => Promise<void>;
   onInvalid: (message: string) => void;
 }) {
@@ -418,10 +461,10 @@ function ZoneFields({
     return (
       <>
         <Field label="Headline">
-          <input value={zone.h} onChange={(event) => onChange({ ...zone, h: event.target.value })} />
+          <input value={zone.h} onChange={(event) => onChange({ ...zone, h: event.target.value }, TEXT_SAVE_DELAY_MS)} />
         </Field>
         <Field label="Text">
-          <input value={zone.s} onChange={(event) => onChange({ ...zone, s: event.target.value })} />
+          <input value={zone.s} onChange={(event) => onChange({ ...zone, s: event.target.value }, TEXT_SAVE_DELAY_MS)} />
         </Field>
       </>
     );
@@ -451,7 +494,7 @@ function SlidesFields({
   canEdit: boolean;
   media: MediaAssetRecord[];
   library: MediaLibrary;
-  onChange: (zone: Zone) => void;
+  onChange: ZoneChange;
   onUploadMedia: (file: File) => Promise<void>;
   onInvalid: (message: string) => void;
 }) {
@@ -471,7 +514,7 @@ function SlidesFields({
           onChange={(event) => {
             const duration = Number.parseInt(event.target.value, 10);
             if (!Number.isInteger(duration)) return;
-            onChange({ ...zone, duration: Math.min(60, Math.max(3, duration)) });
+            onChange({ ...zone, duration: Math.min(60, Math.max(3, duration)) }, TEXT_SAVE_DELAY_MS);
           }}
         />
       </Field>
@@ -546,7 +589,7 @@ function SlidesFields({
   );
 }
 
-function MenuFields({ zone, categories, items, onChange }: { zone: MenuZone; categories: string[]; items: MenuItem[]; onChange: (zone: Zone) => void }) {
+function MenuFields({ zone, categories, items, onChange }: { zone: MenuZone; categories: string[]; items: MenuItem[]; onChange: ZoneChange }) {
   const picked = Array.isArray(zone.cat) ? zone.cat : [resolveCategory(zone.cat, items) ?? "all"];
   const allChecked = !picked.some((name) => categories.includes(name));
   const current = allChecked ? [] : picked;
@@ -562,7 +605,7 @@ function MenuFields({ zone, categories, items, onChange }: { zone: MenuZone; cat
           id="zone-title"
           value={zone.title}
           placeholder="Leave empty to use the category name"
-          onChange={(event) => onChange({ ...zone, title: event.target.value })}
+          onChange={(event) => onChange({ ...zone, title: event.target.value }, TEXT_SAVE_DELAY_MS)}
         />
       </div>
       <div>
