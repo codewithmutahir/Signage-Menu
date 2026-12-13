@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useActionState } from "react";
 
+import { TurnstileWidget } from "@/components/auth/turnstile-widget";
 import { submitAccount } from "@/lib/auth/account-actions";
 
 type AuthMode = "in" | "up";
@@ -10,9 +11,10 @@ type AuthMode = "in" | "up";
 type AuthPanelProps = {
   mode: AuthMode;
   notice: string;
+  turnstileSiteKey: string;
 };
 
-export function AuthPanel({ mode, notice }: AuthPanelProps) {
+export function AuthPanel({ mode, notice, turnstileSiteKey }: AuthPanelProps) {
   const [state, formAction, isPending] = useActionState(submitAccount, { error: "" });
   const isSignIn = mode === "in";
 
@@ -37,6 +39,7 @@ export function AuthPanel({ mode, notice }: AuthPanelProps) {
             required
           />
         </div>
+        <TurnstileWidget siteKey={turnstileSiteKey} resetSignal={state} />
         <p className="err" role={state.error ? "alert" : undefined}>{state.error}</p>
         <p className="mut" style={{ margin: 0 }}>{notice}</p>
         <button className="btn" type="submit" disabled={isPending} aria-busy={isPending || undefined}>

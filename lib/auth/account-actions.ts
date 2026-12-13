@@ -6,6 +6,7 @@ import { redirect, unstable_rethrow } from "next/navigation";
 import { clientAddressFrom, enforceRateLimit, RateLimitError } from "@/lib/api/http";
 import { requireBusinessName, requireEmail, requirePassword } from "@/lib/api/validation";
 import { sessionFromClient } from "@/lib/auth/session";
+import { requireTurnstile, TURNSTILE_FIELD } from "@/lib/auth/turnstile.server";
 import { DataError, throwDatabaseError } from "@/lib/data/errors";
 import { loadMembership, requireUser } from "@/lib/data/members";
 import { createClient } from "@/lib/supabase/server";
@@ -28,6 +29,7 @@ export async function submitAccount(_previous: AccountFormState, formData: FormD
     const address = clientAddressFrom((name) => headerList.get(name));
     const isSignUp = formData.get("mode") === "up";
     await enforceRateLimit(`${isSignUp ? "sign-up" : "sign-in"}:${address}`, isSignUp ? 10 : 20, FIFTEEN_MINUTES);
+    await requireTurnstile(formData.get(TURNSTILE_FIELD), address);
     const email = requireEmail(formData.get("email"));
     const password = requirePassword(formData.get("password"));
     const supabase = await createClient();

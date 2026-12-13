@@ -1,6 +1,7 @@
 import { clientAddress, enforceRateLimit, readJsonObject, withRoute, apiOk, assertAllowedKeys } from "@/lib/api/http";
 import { requireEmail, requirePassword } from "@/lib/api/validation";
 import { sessionFromClient } from "@/lib/auth/session";
+import { requireTurnstile, TURNSTILE_FIELD } from "@/lib/auth/turnstile.server";
 import { DataError } from "@/lib/data/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -9,7 +10,8 @@ const FIFTEEN_MINUTES = 15 * 60 * 1000;
 export const POST = withRoute(async (request) => {
   await enforceRateLimit(`sign-in:${clientAddress(request)}`, 20, FIFTEEN_MINUTES);
   const body = await readJsonObject(request);
-  assertAllowedKeys(body, ["email", "password"]);
+  assertAllowedKeys(body, ["email", "password", TURNSTILE_FIELD]);
+  await requireTurnstile(body[TURNSTILE_FIELD], clientAddress(request));
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({
     email: requireEmail(body.email),

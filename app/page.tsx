@@ -20,6 +20,7 @@ export default async function HomePage({ searchParams }: { searchParams: HomeSea
       initial={initial}
       accountMode={firstParam(params.mode) === "up" ? "up" : "in"}
       authNotice={authNotice}
+      turnstileSiteKey={process.env.CLOUDFLARE_TURNSTILE_SITE_KEY ?? ""}
     />
   );
 }

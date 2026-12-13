@@ -124,10 +124,12 @@ export function DashboardApp({
   initial,
   accountMode,
   authNotice,
+  turnstileSiteKey,
 }: {
   initial: DashboardInitial;
   accountMode: "in" | "up";
   authNotice: string;
+  turnstileSiteKey: string;
 }) {
   const [session, setSession] = useState<Exclude<SessionResponse, { status: "confirm-email" }>>(
     initial.session.status === "confirm-email" ? { status: "signed-out" } : initial.session,
@@ -503,7 +505,7 @@ export function DashboardApp({
   if (session.status === "signed-out") {
     return (
       <>
-        <AuthPanel mode={accountMode} notice={authNotice} />
+        <AuthPanel mode={accountMode} notice={authNotice} turnstileSiteKey={turnstileSiteKey} />
         <Toast message={toast?.message ?? null} />
       </>
     );

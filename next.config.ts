@@ -37,6 +37,9 @@ function supabaseImagePatterns(): NonNullable<NonNullable<NextConfig["images"]>[
 // Swagger UI is loaded from this CDN on /api-docs only. The rest of the app keeps 'self' only.
 const API_DOCS_CDN = "https://unpkg.com";
 
+// Login/sign-up bot check (Turnstile). Its script loads from here and its widget runs in an iframe.
+const TURNSTILE_HOST = "https://challenges.cloudflare.com";
+
 function contentSecurityPolicy(options: { apiDocs?: boolean } = {}): string {
   const scriptSrc = process.env.NODE_ENV === "production" ? "'self' 'unsafe-inline'" : "'self' 'unsafe-inline' 'unsafe-eval'";
   const supabase = supabaseHost();
@@ -49,7 +52,8 @@ function contentSecurityPolicy(options: { apiDocs?: boolean } = {}): string {
     "form-action 'self'",
     "frame-ancestors 'none'",
     "object-src 'none'",
-    `script-src ${scriptSrc}${cdn}`,
+    `script-src ${scriptSrc}${cdn} ${TURNSTILE_HOST}`,
+    `frame-src ${TURNSTILE_HOST}`,
     `style-src 'self' 'unsafe-inline'${cdn}`,
     `img-src ${imgSrc}`,
     "font-src 'self'",
